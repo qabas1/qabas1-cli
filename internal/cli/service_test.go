@@ -45,6 +45,14 @@ func TestRunServiceControlAllowsReplicaWithoutInstalledRelease(t *testing.T) {
 	}
 }
 
+func TestRefreshPrimaryHBASkipsStandaloneInstall(t *testing.T) {
+	t.Setenv("QABAS_CONFIG_DIR", t.TempDir())
+	t.Setenv("QABAS_STATE_DIR", t.TempDir())
+	if err := refreshPrimaryHBA(load(&flags{})); err != nil {
+		t.Fatalf("standalone install should not require a cluster registry: %v", err)
+	}
+}
+
 func TestValidateReplicaServiceControlRejectsStartingWorkers(t *testing.T) {
 	err := validateReplicaServiceControl(nodestack.ProfileReplicaRO, serviceControl{
 		action:  "up",

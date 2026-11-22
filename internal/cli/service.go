@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 
+	"github.com/qabas1/qabas1-cli/internal/cluster"
 	"github.com/qabas1/qabas1-cli/internal/compose"
 	"github.com/qabas1/qabas1-cli/internal/exitcode"
 	"github.com/qabas1/qabas1-cli/internal/nodestack"
@@ -40,7 +42,10 @@ func newUpCmd(f *flags) *cobra.Command {
 // refreshPrimaryHBA regenerates the primary's generated pg_hba.conf from the
 // current Docker data network after a full stack up, then reloads PostgreSQL.
 func refreshPrimaryHBA(e *env) error {
-	c, err := e.cluster()
+	c, err := cluster.Load(e.Paths)
+	if errors.Is(err, cluster.ErrNotFound) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
