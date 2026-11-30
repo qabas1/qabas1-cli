@@ -9,6 +9,7 @@
 *.wixpdb
 *.syso
 .tmp-go-cache/
+.tmp-go-mod-cache/
 
 # Go
 *.test

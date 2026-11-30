@@ -21,7 +21,7 @@ env:
 jobs:
   linux:
     name: Linux (verify + build)
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('{"group":"ci","labels":["self-hosted","Linux","X64","ci"]}') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","Linux","X64","ci"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:

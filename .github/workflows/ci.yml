@@ -19,7 +19,7 @@ env:
 jobs:
   verify:
     name: Verify
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('{"group":"ci","labels":["self-hosted","Linux","X64","ci"]}') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","Linux","X64","ci"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -52,7 +52,7 @@ jobs:
   build:
     name: Build
     needs: verify
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('{"group":"ci","labels":["self-hosted","Linux","X64","ci"]}') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","Linux","X64","ci"]') || 'ubuntu-latest' }}
     env:
       VERSION: pr-${{ github.event.pull_request.number || github.run_number }}
       COMMIT: ${{ github.sha }}
