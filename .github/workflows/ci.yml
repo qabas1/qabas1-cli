@@ -117,7 +117,7 @@ jobs:
   windows:
     name: Windows package (unsigned)
     needs: verify
-    runs-on: windows-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","Windows","X64", "ci"]') || 'windows-latest' }}
     env:
       VERSION: pr-${{ github.event.pull_request.number || github.run_number }}
     steps:

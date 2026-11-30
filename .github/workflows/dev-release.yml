@@ -86,7 +86,7 @@ jobs:
   release:
     name: Publish dev-latest
     needs: linux
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","Linux","X64"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
