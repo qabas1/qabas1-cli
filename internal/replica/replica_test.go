@@ -186,6 +186,35 @@ func TestConfigureNodePreservesGatewayOverlay(t *testing.T) {
 	}
 }
 
+func TestPushEnvFilesPreservesReplicaDomains(t *testing.T) {
+	fx := newFixture(t, preflightOK)
+	fx.eng.Cluster.Nodes = append(fx.eng.Cluster.Nodes, cluster.Node{Name: "dr1", Role: cluster.RoleStandby, Host: "203.0.113.10"})
+	l := fx.eng.Layout("dr1")
+
+	// The writer's env files carry the writer's domains; the replica already has its own.
+	writerAPI := "JWT_SECRET=jwt\nCORS_ALLOWED_DOMAINS=app.writer.example,dash.writer.example,s3.writer.example,s3c.writer.example\nAPI_PUBLIC_BASE_URL=https://api.writer.example\n"
+	if err := os.WriteFile(filepath.Join(fx.p.ConfigDir, ".env.api"), []byte(writerAPI), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replicaAPI := "JWT_SECRET=jwt\nCORS_ALLOWED_DOMAINS=app.dr.example,dash.dr.example,s3.dr.example,s3c.dr.example\nAPI_PUBLIC_BASE_URL=https://api.dr.example\nWEBAUTHN_RP_ID=app.dr.example\n"
+	fx.replica.OnOut("cat "+nodeexec.Quote(l.ConfigDir+"/.env.api"), replicaAPI)
+
+	if err := fx.eng.pushEnvFiles(context.Background(), fx.replica, l); err != nil {
+		t.Fatal(err)
+	}
+
+	got := fx.replica.Files[l.ConfigDir+"/.env.api"]
+	if !strings.Contains(got, "CORS_ALLOWED_DOMAINS=app.dr.example,dash.dr.example,s3.dr.example,s3c.dr.example") {
+		t.Fatalf("replica CORS domains were overwritten by the writer's:\n%s", got)
+	}
+	if !strings.Contains(got, "API_PUBLIC_BASE_URL=https://api.dr.example") {
+		t.Fatalf("replica API public base URL was not preserved:\n%s", got)
+	}
+	if strings.Contains(got, "writer.example") {
+		t.Fatalf("writer domain values leaked into replica env:\n%s", got)
+	}
+}
+
 func TestComposeIncludesInstalledGatewayOverlay(t *testing.T) {
 	fx := newFixture(t, preflightOK)
 	fx.eng.Cluster.Nodes = append(fx.eng.Cluster.Nodes, cluster.Node{Name: "dr1", Role: cluster.RoleStandby, Host: "203.0.113.10"})

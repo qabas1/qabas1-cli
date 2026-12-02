@@ -455,55 +455,102 @@ func WriteComposeEnvFiles(p paths.Paths, b Bundle, domains config.Domains, names
 	return ensureJSReportCredentials(p)
 }
 
+// replicaDomainKeys maps each env-file basename to the domain-related keys that
+// ApplyReplicaDomains manages. This is the single source of truth for which keys
+// are node-local domain configuration; ReplicaDomainKeys exposes it so replica
+// sync can preserve those values instead of overwriting them with the writer's.
+var replicaDomainKeys = map[string][]string{
+	".env":        {"MAIN_DOMAIN", "API_DOMAIN", "APP_DOMAIN", "DASH_DOMAIN", "SIRAJ_DOMAIN", "S3_DOMAIN", "S3_CONSOLE_DOMAIN"},
+	".env.api":    {"CORS_ALLOWED_DOMAINS", "API_PUBLIC_BASE_URL", "WEBAUTHN_RP_ID"},
+	".env.worker": {"WEBAUTHN_RP_ID"},
+	".env.app":    {"API_BASE_URL"},
+	".env.dash":   {"API_BASE_URL"},
+	".env.siraj":  {"QABAS_API_BASE_URL", "QABAS_API_ORIGIN"},
+}
+
+// replicaDomainFileOrder is the deterministic write order for ApplyReplicaDomains.
+var replicaDomainFileOrder = []string{".env", ".env.api", ".env.worker", ".env.app", ".env.dash", ".env.siraj"}
+
+// ReplicaDomainKeys returns the domain-related env keys ApplyReplicaDomains
+// manages, keyed by env-file basename (".env", ".env.api", ...). Callers that
+// refresh a replica's env files from the writer must preserve the replica's
+// existing values for these keys instead of overwriting them with the writer's.
+func ReplicaDomainKeys() map[string][]string {
+	out := make(map[string][]string, len(replicaDomainKeys))
+	for basename, keys := range replicaDomainKeys {
+		out[basename] = append([]string(nil), keys...)
+	}
+	return out
+}
+
+// replicaDomainValues renders the domain values ApplyReplicaDomains writes.
+func replicaDomainValues(domains config.Domains) map[string]string {
+	return map[string]string{
+		"MAIN_DOMAIN":          baseDomain(domains.App),
+		"API_DOMAIN":           domains.API,
+		"APP_DOMAIN":           domains.App,
+		"DASH_DOMAIN":          domains.Dash,
+		"SIRAJ_DOMAIN":         domains.Siraj,
+		"S3_DOMAIN":            domains.S3,
+		"S3_CONSOLE_DOMAIN":    domains.S3Console,
+		"CORS_ALLOWED_DOMAINS": strings.Join([]string{domains.App, domains.Dash, domains.S3, domains.S3Console}, ","),
+		"API_PUBLIC_BASE_URL":  "https://" + domains.API,
+		"WEBAUTHN_RP_ID":       domains.App,
+		"API_BASE_URL":         "https://" + domains.API + "/api/v1",
+		"QABAS_API_BASE_URL":   "https://" + domains.API + "/api/v1",
+		"QABAS_API_ORIGIN":     "https://" + domains.Siraj,
+	}
+}
+
 // ApplyReplicaDomains updates only domain-related values in an already configured
 // replica's env files. Existing credentials and all unrelated settings are preserved.
 func ApplyReplicaDomains(p paths.Paths, domains config.Domains) error {
 	if !domains.Complete() {
 		return fmt.Errorf("replica gateway requires API, app, dashboard, Siraj, S3, and S3 Console domains")
 	}
-	mainDomain := baseDomain(domains.App)
-	composeEnv := map[string]string{
-		"MAIN_DOMAIN":       mainDomain,
-		"API_DOMAIN":        domains.API,
-		"APP_DOMAIN":        domains.App,
-		"DASH_DOMAIN":       domains.Dash,
-		"SIRAJ_DOMAIN":      domains.Siraj,
-		"S3_DOMAIN":         domains.S3,
-		"S3_CONSOLE_DOMAIN": domains.S3Console,
+	values := replicaDomainValues(domains)
+	byBasename := replicaEnvPaths(p)
+	for _, basename := range replicaDomainFileOrder {
+		keys := replicaDomainKeys[basename]
+		update := make(map[string]string, len(keys))
+		for _, k := range keys {
+			update[k] = values[k]
+		}
+		if err := writeEnvFile(byBasename[basename], update); err != nil {
+			return err
+		}
 	}
-	files := []struct {
-		path string
-		env  map[string]string
-	}{
-		{p.EnvCompose(), composeEnv},
-		{p.EnvAPI(), map[string]string{
-			"CORS_ALLOWED_DOMAINS": strings.Join([]string{domains.App, domains.Dash, domains.S3, domains.S3Console}, ","),
-			"API_PUBLIC_BASE_URL":  "https://" + domains.API,
-			"WEBAUTHN_RP_ID":       domains.App,
-		}},
-		{p.EnvWorker(), map[string]string{"WEBAUTHN_RP_ID": domains.App}},
-		{p.EnvApp(), map[string]string{"API_BASE_URL": "https://" + domains.API + "/api/v1"}},
-		{p.EnvDash(), map[string]string{"API_BASE_URL": "https://" + domains.API + "/api/v1"}},
-		{p.EnvSiraj(), map[string]string{
-			"QABAS_API_BASE_URL": "https://" + domains.API + "/api/v1",
-			"QABAS_API_ORIGIN":   "https://" + domains.Siraj,
-		}},
+	return nil
+}
+
+// replicaEnvPaths maps an env-file basename to its on-disk path.
+func replicaEnvPaths(p paths.Paths) map[string]string {
+	return map[string]string{
+		".env":        p.EnvCompose(),
+		".env.api":    p.EnvAPI(),
+		".env.worker": p.EnvWorker(),
+		".env.app":    p.EnvApp(),
+		".env.dash":   p.EnvDash(),
+		".env.siraj":  p.EnvSiraj(),
 	}
-	for _, file := range files {
-		raw, err := os.ReadFile(file.path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return fmt.Errorf("read replica env file %s: %w", file.path, err)
+}
+
+// writeEnvFile merges update into the env file at path, preserving the rest, and
+// skips files that do not exist yet.
+func writeEnvFile(path string, update map[string]string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
 		}
-		updated := nodestack.SetEnv(raw, file.env)
-		if string(updated) == string(raw) {
-			continue
-		}
-		if err := writeAtomic(file.path, updated); err != nil {
-			return fmt.Errorf("update replica domains in %s: %w", file.path, err)
-		}
+		return fmt.Errorf("read replica env file %s: %w", path, err)
+	}
+	updated := nodestack.SetEnv(raw, update)
+	if string(updated) == string(raw) {
+		return nil
+	}
+	if err := writeAtomic(path, updated); err != nil {
+		return fmt.Errorf("update replica domains in %s: %w", path, err)
 	}
 	return nil
 }

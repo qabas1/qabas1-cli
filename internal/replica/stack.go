@@ -133,6 +133,7 @@ const edgeNetworkScript = "docker network inspect edge-network >/dev/null 2>&1 |
 func (e *Engine) pushEnvFiles(ctx context.Context, x nodeexec.Executor, l nodestack.Layout) error {
 	existing, _ := run(ctx, x, "cat "+nodeexec.Quote(l.ConfigDir+"/.env")+" 2>/dev/null || true")
 	cur := nodestack.ParseEnv([]byte(existing))
+	domainKeys := secrets.ReplicaDomainKeys()
 	for _, f := range envFiles {
 		body, err := os.ReadFile(filepath.Join(e.Paths.ConfigDir, f))
 		if err != nil {
@@ -153,6 +154,25 @@ func (e *Engine) pushEnvFiles(ctx context.Context, x nodeexec.Executor, l nodest
 				user = "qabas-" + strings.ToLower(user)
 			}
 			body = nodestack.SetEnv(body, map[string]string{"MINIO_ROOT_USER": user, "MINIO_ROOT_PASSWORD": pass})
+		}
+		// Preserve the replica's locally-configured domains. Replica domains are set
+		// on the node itself (`qabas config set` + `qabas gateway apply`) and must not
+		// be overwritten by the writer's domain values on every sync.
+		if keys := domainKeys[f]; len(keys) > 0 {
+			remote := cur
+			if f != ".env" {
+				raw, _ := run(ctx, x, "cat "+nodeexec.Quote(l.ConfigDir+"/"+f)+" 2>/dev/null || true")
+				remote = nodestack.ParseEnv([]byte(raw))
+			}
+			preserve := map[string]string{}
+			for _, k := range keys {
+				if v := remote[k]; v != "" {
+					preserve[k] = v
+				}
+			}
+			if len(preserve) > 0 {
+				body = nodestack.SetEnv(body, preserve)
+			}
 		}
 		if err := write(ctx, x, l.ConfigDir+"/"+f, body, 0o600); err != nil {
 			return err
