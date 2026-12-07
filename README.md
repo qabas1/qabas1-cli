@@ -25,6 +25,16 @@ CLI only:
 curl -fsSL https://install.qabas.one/install.sh | sudo bash -s -- --cli-only
 ```
 
+Install a specific CLI release (the version is passed to `bash`, not `curl`):
+
+```bash
+curl -fsSL https://install.qabas.one/install.sh | sudo bash -s -- --cli-only --cli-version 2.0.8
+```
+
+The installer downloads the matching `v2.0.8` release asset and verifies its
+SHA256 checksum. Use `--allow-downgrade` if a newer CLI is already installed.
+`--cli-version` selects the CLI; `--release` selects the QabasOne product version.
+
 Pin a product release:
 
 ```bash
@@ -131,14 +141,15 @@ The bootstrap script is **idempotent**. If `qabas` is already installed:
 | Scenario | CLI (`qabas` binary) | QabasOne product stack |
 |----------|----------------------|-------------------------|
 | Re-run default (`curl … \| sudo bash`) | Skips download if already on target version | Skips if already installed; use `qabas upgrade` to move forward |
-| `VERSION=1.0.0` with older CLI installed | Upgrades CLI | Unchanged unless `--release` given |
-| `VERSION=1.0.0` with **newer** CLI installed | **Refuses** (use `--allow-downgrade`) | — |
+| `--cli-version 1.0.0` with older CLI installed | Upgrades CLI | Unchanged unless `--release` given |
+| `--cli-version 1.0.0` with **newer** CLI installed | **Refuses** (use `--allow-downgrade`) | — |
 | `--cli-only` | Updates CLI only | Never touches product |
 | `--release 2.8.0` while on 1.0.0 | Updates CLI if needed | Runs `qabas deploy 2.8.0` |
 | `--release 1.0.0` while on 2.8.0 | Updates CLI if needed | Runs `qabas downgrade 1.0.0` |
 | `--force` | Re-downloads CLI even at same version | Re-runs `qabas install --force` |
 
-Pin CLI version: `VERSION=1.0.0 curl … | sudo bash -s -- --cli-only`
+The `VERSION` environment variable remains available for local script runs;
+with a pipe, pass it to `sudo bash` (for example, `curl … | sudo VERSION=1.0.0 bash -s -- --cli-only`).
 
 ### Dev channel (auto-published on push to `dev`)
 

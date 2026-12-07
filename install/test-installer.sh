@@ -63,6 +63,7 @@ output=$(bash "$INSTALL_SH" --help 2>&1 || true)
 required_opts=(
   "help"
   "cli-only"
+  "cli-version"
   "browser-auth"
   "force"
   "allow-downgrade"
@@ -125,6 +126,25 @@ if echo "$output" | grep -q "ERROR" || echo "$output" | grep -q "requires"; then
   pass
 else
   fail "Error not shown for empty --release= argument"
+fi
+
+# ============================================================================
+# Test 7: Missing --token-file argument shows error
+# ============================================================================
+test_case "--cli-version without version shows error"
+output=$(bash "$INSTALL_SH" --cli-version 2>&1 || true)
+if echo "$output" | grep -Fq -- "--cli-version requires a version"; then
+  pass
+else
+  fail "Error not shown for missing CLI version"
+fi
+
+test_case "Invalid CLI version is rejected before downloading"
+output=$(bash "$INSTALL_SH" --cli-version '../invalid' --cli-only 2>&1 || true)
+if echo "$output" | grep -q "invalid CLI version"; then
+  pass
+else
+  fail "Invalid CLI version was not rejected"
 fi
 
 # ============================================================================

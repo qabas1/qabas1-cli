@@ -5,7 +5,7 @@
 #   curl -fsSL https://install.qabas.one/install.sh | sudo bash -s -- --release 2.8.0
 #
 # Pin CLI version:
-#   VERSION=1.0.0 curl -fsSL https://install.qabas.one/install.sh | sudo -E bash -s -- --cli-only
+#   curl -fsSL https://install.qabas.one/install.sh | sudo bash -s -- --cli-only --cli-version 2.0.8
 #
 # Private GitHub repos (do NOT use github.com/.../releases/download — returns 404):
 #   export GITHUB_TOKEN="$(gh auth token)"
@@ -49,6 +49,7 @@ Install or update the qabas CLI and, on Linux, the QabasOne product stack.
 Options:
   --help                 Show this help and exit
   --cli-only             Install or update the CLI only
+  --cli-version VERSION   Install a specific CLI release (for example, 2.0.8 or v2.0.8)
   --browser-auth         Open GitHub device login through `gh auth login --web`
   --force                Reinstall the selected CLI/product version
   --allow-downgrade      Allow installing an older CLI version
@@ -63,6 +64,7 @@ Environment:
 Examples:
   curl -fsSL https://install.qabas.one/install.sh | sudo bash
   curl -fsSL https://install.qabas.one/install.sh | sudo bash -s -- --cli-only
+  curl -fsSL https://install.qabas.one/install.sh | sudo bash -s -- --cli-only --cli-version 2.0.8
   sudo bash install.sh --browser-auth --cli-only
 EOF
 }
@@ -225,6 +227,16 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --help|-h) usage; exit 0 ;;
     --cli-only) CLI_ONLY=1; shift ;;
+    --cli-version)
+      [[ $# -ge 2 && -n "$2" ]] || die "--cli-version requires a version"
+      VERSION="$2"
+      shift 2
+      ;;
+    --cli-version=*)
+      VERSION="${1#--cli-version=}"
+      [[ -n "${VERSION}" ]] || die "--cli-version requires a version"
+      shift
+      ;;
     --browser-auth) BROWSER_AUTH=1; shift ;;
     --force) FORCE=1; shift ;;
     --allow-downgrade) ALLOW_DOWNGRADE=1; shift ;;
@@ -249,6 +261,10 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ ! "${VERSION}" =~ ^(latest|dev|v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?)$ ]]; then
+  die "invalid CLI version: ${VERSION} (expected latest, dev, or a version such as 2.0.8)"
+fi
 
 if [[ -n "${TOKEN_FILE}" ]]; then
   resolved=""
