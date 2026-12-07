@@ -648,10 +648,21 @@ sudo qabas lock status          # holder, phase, heartbeat, and the verdict
 Never delete the lock file: it does not release a running holder and lets a
 second operation start alongside it.
 
-## Install CDN
+## Install site
 
-`install.qabas.one` is served by a Cloudflare Worker in `install/cloudflare/`.
-Deploy with Wrangler after CLI releases change. See that directory's README.
+Stable CLI releases publish the release's `install.sh` to GitHub Pages at
+`https://install.qabas.one/install.sh`. The Pages deployment runs automatically
+after a successful tagged release; the rolling `dev-latest` release does not
+replace the stable installer.
+
+Pages is configured in this repository with the **GitHub Actions** build source
+and `install.qabas.one` custom domain. At the DNS provider for `qabas.one`, set
+`install` to a CNAME pointing to `qabas1.github.io`. Remove any existing DNS or
+Worker route that serves `install.qabas.one`, then enable HTTPS in Pages after
+DNS is verified.
+
+The old Cloudflare Worker under `install/cloudflare/` is no longer part of the
+release deployment.
 
 ## Build
 

@@ -14,6 +14,8 @@ on:
 permissions:
   contents: write
   actions: read
+  pages: write
+  id-token: write
 
 concurrency:
   group: release-${{ github.workflow }}-${{ github.ref }}
@@ -206,3 +208,44 @@ jobs:
             dist/install.sh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  pages:
+    name: Publish install site
+    needs: [verify, release]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download packaged installer
+        uses: actions/download-artifact@v4
+        with:
+          name: qabas-release-packaged
+          path: dist
+
+      - name: Prepare install site
+        run: |
+          mkdir -p site
+          cp dist/install.sh site/install.sh
+          bash -n site/install.sh
+          cat > site/index.html <<'EOF'
+          <!doctype html>
+          <html lang="en">
+          <meta charset="utf-8">
+          <title>Install qabas</title>
+          <h1>Install qabas</h1>
+          <p>Install the CLI on Linux:</p>
+          <pre>curl -fsSL https://install.qabas.one/install.sh | sudo bash -s -- --cli-only</pre>
+          EOF
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
