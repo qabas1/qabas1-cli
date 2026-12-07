@@ -656,10 +656,9 @@ after a successful tagged release; the rolling `dev-latest` release does not
 replace the stable installer.
 
 Pages is configured in this repository with the **GitHub Actions** build source
-and `install.qabas.one` custom domain. At the DNS provider for `qabas.one`, set
-`install` to a CNAME pointing to `qabas1.github.io`. Remove any existing DNS or
-Worker route that serves `install.qabas.one`, then enable HTTPS in Pages after
-DNS is verified.
+and `install.qabas.one` custom domain. The `install` DNS record already points
+to `qabas1.github.io`. After the first Pages deployment succeeds, verify
+`https://install.qabas.one/install.sh` and enable **Enforce HTTPS** in Pages.
 
 The old Cloudflare Worker under `install/cloudflare/` is no longer part of the
 release deployment.
