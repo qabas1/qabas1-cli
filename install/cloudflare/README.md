@@ -17,7 +17,7 @@ Attach custom domain **install.qabas.one** in the Cloudflare Worker dashboard.
 
 | Path | Response |
 |------|----------|
-| `/` | Help text |
+| `/` | English install home page (HTML) |
 | `/install.sh` | `install/install.sh` (Linux bootstrap; prefers `.deb`) |
 | `/install.ps1` | `install/install.ps1` (Windows bootstrap; prefers MSI) |
 | `/qabasonectl` | **410 Gone** — legacy path removed |
