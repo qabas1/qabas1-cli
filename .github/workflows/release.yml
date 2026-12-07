@@ -217,6 +217,8 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download packaged installer
         uses: actions/download-artifact@v4
         with:
@@ -228,15 +230,7 @@ jobs:
           mkdir -p site
           cp dist/install.sh site/install.sh
           bash -n site/install.sh
-          cat > site/index.html <<'EOF'
-          <!doctype html>
-          <html lang="en">
-          <meta charset="utf-8">
-          <title>Install qabas</title>
-          <h1>Install qabas</h1>
-          <p>Install the CLI on Linux:</p>
-          <pre>curl -fsSL https://install.qabas.one/install.sh | sudo bash -s -- --cli-only</pre>
-          EOF
+          cp -R install/site/. site/
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

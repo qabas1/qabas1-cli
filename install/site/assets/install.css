@@ -1,0 +1,40 @@
+@font-face {
+  font-family: Inter;
+  src: url("inter-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  color-scheme: light;
+  font-family: Inter, system-ui, sans-serif;
+  line-height: 1.6;
+  --ink: #0b0e0c;
+  --muted: #4d5a51;
+  --forest: #173524;
+  --paper: #f5f6f2;
+  --border: #d9e0d6;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { min-inline-size: 0; min-block-size: 100vh; min-block-size: 100svh; margin: 0; background: var(--paper); color: var(--ink); }
+h1, h2, p { margin: 0; }
+img { display: block; max-inline-size: 100%; }
+:focus-visible { outline: 3px solid var(--forest); outline-offset: 3px; }
+.skip-link { position: fixed; z-index: 3; inset-block-start: .75rem; inset-inline-start: .75rem; padding: .6rem 1rem; border-radius: .5rem; background: var(--forest); color: white; clip-path: inset(50%); }
+.skip-link:focus { clip-path: none; }
+.share-shell { inline-size: min(100% - 2.5rem, 72rem); min-block-size: 100svh; margin-inline: auto; padding-block: clamp(1.25rem, 3vw, 2rem); display: flex; flex-direction: column; }
+.share-brand { display: inline-flex; align-items: center; align-self: flex-start; gap: .5rem; color: var(--forest); font-size: 1.125rem; font-weight: 600; }
+.share-brand img { inline-size: 1.75rem; block-size: 1.75rem; }
+.install-content { inline-size: min(100%, 42rem); margin: auto; padding-block: 3rem; }
+.eyebrow { color: var(--muted); font-size: .875rem; font-weight: 600; }
+h1 { margin-block-start: .4rem; font-size: clamp(1.75rem, 4vw, 2.5rem); line-height: 1.3; }
+.intro { margin-block-start: .75rem; color: var(--muted); }
+.install-option { margin-block-start: 2rem; }
+h2 { font-size: 1.125rem; }
+.install-option p { color: var(--muted); }
+pre { overflow-x: auto; margin-block: 1rem 0; padding: 1rem; border: 1px solid var(--border); border-radius: .625rem; background: #edf0eb; color: var(--forest); }
+code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .875rem; }
+.share-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1.5rem; margin-block-start: auto; padding-block-start: 2rem; color: var(--muted); font-size: .875rem; }
+.share-footer a { color: var(--forest); text-underline-offset: .2em; }
+.heart { color: #ff6b6b; }
+@media (max-width: 40rem) { .share-shell { inline-size: calc(100% - 2rem); } }
