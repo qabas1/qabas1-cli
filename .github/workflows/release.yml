@@ -231,6 +231,8 @@ jobs:
           cp dist/install.sh site/install.sh
           bash -n site/install.sh
           cp -R install/site/. site/
+          cp install/install.ps1 site/install.ps1
+          test -s site/install.ps1
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

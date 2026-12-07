@@ -4,10 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#F5F6F2" />
-    <meta name="description" content="Install the qabas CLI on Linux." />
+    <meta name="description" content="Install the qabas CLI on Linux or Windows." />
     <title>Install qabas | Qabas</title>
     <link rel="icon" type="image/svg+xml" href="/assets/qabas-monogram-forest.svg" />
     <link rel="stylesheet" href="/assets/install.css" />
+    <script src="/assets/install.js" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -19,15 +20,28 @@
       <main class="install-content" id="main" tabindex="-1">
         <p class="eyebrow">QABAS CLI</p>
         <h1>Install qabas</h1>
-        <p class="intro">Install the Qabas command line tool on Linux.</p>
-        <section class="install-option" aria-labelledby="install-heading">
-          <h2 id="install-heading">Linux</h2>
+        <p class="intro">Install the Qabas command line tool on Linux or Windows.</p>
+        <section class="install-option" aria-labelledby="linux-heading">
+          <h2 id="linux-heading">Linux</h2>
           <p>Run this command in your terminal:</p>
-          <pre><code>curl -fsSL https://install.qabas.one/install.sh | sudo bash -s -- --cli-only</code></pre>
+          <div class="command">
+            <pre><code id="linux-command">curl -fsSL https://install.qabas.one/install.sh | sudo bash -s -- --cli-only</code></pre>
+            <button type="button" class="copy-button" data-copy="linux-command" aria-label="Copy Linux install command">Copy</button>
+          </div>
         </section>
+        <section class="install-option" aria-labelledby="windows-heading">
+          <h2 id="windows-heading">Windows</h2>
+          <p>Run these commands in PowerShell:</p>
+          <div class="command">
+            <pre><code id="windows-command">iwr -useb https://install.qabas.one/install.ps1 -OutFile install.ps1
+.\install.ps1 -CliOnly</code></pre>
+            <button type="button" class="copy-button" data-copy="windows-command" aria-label="Copy Windows install commands">Copy</button>
+          </div>
+        </section>
+        <p id="copy-status" class="visually-hidden" role="status" aria-live="polite"></p>
       </main>
       <footer class="share-footer">
-        <a href="https://wa.me/+12344445348">+1 234-444-5348</a>
+        <a href="https://wa.me/+201015888272">+20 101-588-8272</a>
         <p>Made with <span aria-label="love" class="heart">♥</span> by <a href="https://www.mahros.dev" rel="noreferrer">Mahros</a></p>
       </footer>
     </div>
