@@ -122,9 +122,42 @@ jobs:
             dist/qabas_*_linux_*.deb
             dist/install.sh
 
+  build-windows:
+    name: Build Windows packages
+    needs: verify
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","Windows","X64","ci"]') || 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build exe and MSI
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          ./packaging/windows/build.ps1 -Version $env:VERSION -Commit $env:GITHUB_SHA
+          ./packaging/windows/build-msi.ps1 -Version $env:VERSION -WixVersion "5.0.2"
+
+      - name: Upload Windows dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: qabas-windows
+          path: |
+            dist/qabas_*_windows_*.exe
+            dist/qabas_*_windows_*.msi
+
   package:
     name: Checksums
-    needs: [verify, build-linux]
+    needs: [verify, build-linux, build-windows]
     runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","Linux","X64"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -133,6 +166,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: qabas-linux
+          path: dist
+
+      - name: Download Windows dist
+        uses: actions/download-artifact@v4
+        with:
+          name: qabas-windows
           path: dist
 
       - name: SHA256SUMS
@@ -148,6 +187,10 @@ jobs:
             "dist/qabas_${version}_linux_arm64"
             "dist/qabas_${version}_linux_amd64.deb"
             "dist/qabas_${version}_linux_arm64.deb"
+            "dist/qabas_${version}_windows_amd64.exe"
+            "dist/qabas_${version}_windows_arm64.exe"
+            "dist/qabas_${version}_windows_amd64.msi"
+            "dist/qabas_${version}_windows_arm64.msi"
             "dist/SHA256SUMS"
             "dist/install.sh"
           )
@@ -199,11 +242,19 @@ jobs:
             curl -fsSL https://install.qabas.one/install.sh | sudo bash -s -- --cli-only
             ```
 
+            ### Install (Windows CLI)
+
+            Download `install.ps1` from https://install.qabas.one/install.ps1, then run `./install.ps1 -CliOnly -SkipSignatureCheck` in PowerShell. Windows packages are currently unsigned.
+
           files: |
             dist/qabas_${{ needs.verify.outputs.version }}_linux_amd64
             dist/qabas_${{ needs.verify.outputs.version }}_linux_arm64
             dist/qabas_${{ needs.verify.outputs.version }}_linux_amd64.deb
             dist/qabas_${{ needs.verify.outputs.version }}_linux_arm64.deb
+            dist/qabas_${{ needs.verify.outputs.version }}_windows_amd64.exe
+            dist/qabas_${{ needs.verify.outputs.version }}_windows_arm64.exe
+            dist/qabas_${{ needs.verify.outputs.version }}_windows_amd64.msi
+            dist/qabas_${{ needs.verify.outputs.version }}_windows_arm64.msi
             dist/SHA256SUMS
             dist/install.sh
         env:

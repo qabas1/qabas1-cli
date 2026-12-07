@@ -1,6 +1,6 @@
 ﻿#!/usr/bin/env bash
 # Cross-compile linux release assets and Debian packages.
-# Windows build scripts remain under packaging/windows, but release publishing is Linux-only.
+# Windows artifacts are assembled separately by the release workflow.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

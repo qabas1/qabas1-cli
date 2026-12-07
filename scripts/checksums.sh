@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Write dist/SHA256SUMS over Linux release assets present for VERSION.
+# Write dist/SHA256SUMS over release assets present for VERSION.
 # Run after all release assets have been assembled.
 set -euo pipefail
 
@@ -8,7 +8,7 @@ VERSION="${VERSION:-dev}"
 
 cd "${ROOT}/dist"
 shopt -s nullglob
-files=(qabas_"${VERSION}"_linux_* install.sh)
+files=(qabas_"${VERSION}"_linux_* qabas_"${VERSION}"_windows_* install.sh)
 existing=()
 for f in "${files[@]}"; do
   [[ -f "${f}" ]] && existing+=("${f}")

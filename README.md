@@ -54,12 +54,18 @@ sudo apt remove qabas
 
 ### Windows (CLI only)
 
-Windows release assets are temporarily paused. QabasOne product deployment
-requires Linux; the Windows CLI build scripts remain available under
-`packaging/windows/` for local development.
+Download `install.ps1` from https://install.qabas.one/install.ps1, then run:
 
-Manual packages are also attached to each [GitHub Release](https://github.com/qabas1/qabas1-cli/releases)
-(`.deb` and raw Linux binaries).
+```powershell
+.\install.ps1 -CliOnly -SkipSignatureCheck
+```
+
+The Windows MSI and EXE release packages are currently unsigned, so the
+installer requires `-SkipSignatureCheck`. Product deployment still requires
+Linux; the Windows installer installs the CLI only.
+
+Packages are attached to future [GitHub Releases](https://github.com/qabas1/qabas1-cli/releases)
+(`.deb`, raw Linux binaries, and Windows MSI and EXE packages).
 
 ### Private GitHub repos + GHCR (one-time auth)
 
