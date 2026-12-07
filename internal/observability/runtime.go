@@ -106,7 +106,7 @@ func (r *Runtime) Down(p paths.Paths, wipe bool) error {
 		args = append(args, "-v")
 	}
 	// Always pass both files so a prior --full stack is fully torn down.
-	if err := r.runCompose(p, true, os.Environ(), args...); err != nil {
+	if err := r.runCompose(p, true, composeReadEnv(p), args...); err != nil {
 		return err
 	}
 	if wipe {
@@ -128,7 +128,7 @@ func (r *Runtime) Status(p paths.Paths) (Status, error) {
 		return st, nil
 	}
 	var stdout, stderr bytes.Buffer
-	env := os.Environ()
+	env := composeReadEnv(p)
 	if err := r.runComposeOut(p, true, env, []string{"ps", "--format", "json"}, &stdout, &stderr); err != nil {
 		// Project may not exist yet.
 		return st, nil
@@ -148,6 +148,21 @@ func (r *Runtime) Status(p paths.Paths) (Status, error) {
 		st.URLs.Loki = ""
 	}
 	return st, nil
+}
+
+// Compose interpolates required Grafana variables even for down and ps.
+// Supply the saved credentials without creating or rotating them during reads.
+func composeReadEnv(p paths.Paths) []string {
+	env := os.Environ()
+	cred := parseCredentialsEnv(readFileString(p.LogsUICredentialsFile()))
+	password := firstNonEmpty(os.Getenv(EnvGrafanaPassword), cred.GrafanaPassword)
+	if password == "" {
+		// The value is only used to satisfy interpolation when no credentials
+		// file exists; down and ps never start Grafana.
+		password = "unused"
+	}
+	env = withoutEnvKeys(env, EnvGrafanaPassword)
+	return append(env, EnvGrafanaPassword+"="+password)
 }
 
 // OpenBrowser opens the Dozzle URL (best-effort).

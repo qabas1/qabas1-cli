@@ -127,3 +127,30 @@ func TestComposeHasHealthchecksAndSecureDefaults(t *testing.T) {
 		t.Fatal("loki should not be published on the host")
 	}
 }
+
+func TestComposeReadEnvUsesSavedGrafanaPassword(t *testing.T) {
+	p := paths.Paths{StateDir: t.TempDir()}
+	if err := writeCredentialsFile(p.LogsUICredentialsFile(), Credentials{
+		User: "admin", DozzlePassword: "dozzle-secret", GrafanaPassword: "saved-secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvGrafanaPassword, "")
+	if got := envValue(composeReadEnv(p), EnvGrafanaPassword); got != "saved-secret" {
+		t.Fatalf("password = %q, want saved value", got)
+	}
+	t.Setenv(EnvGrafanaPassword, "override-secret")
+	if got := envValue(composeReadEnv(p), EnvGrafanaPassword); got != "override-secret" {
+		t.Fatalf("password = %q, want override", got)
+	}
+}
+
+func envValue(env []string, key string) string {
+	for _, entry := range env {
+		k, value, ok := strings.Cut(entry, "=")
+		if ok && k == key {
+			return value
+		}
+	}
+	return ""
+}
