@@ -1,7 +1,7 @@
 name: Dev Release
 
 # Rolling prerelease on every push to the `dev` branch.
-# Tag is `dev-latest` (not `dev`) so it does not collide with the branch name.
+# Tag is `dev-rolling` (not `dev`) so it does not collide with the branch name.
 # Install: VERSION=dev sudo -E bash install.sh --cli-only
 # Assets remain named qabas_dev_* .
 on:
@@ -84,7 +84,7 @@ jobs:
           retention-days: 1
 
   release:
-    name: Publish dev-latest
+    name: Publish dev-rolling
     needs: linux
     runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","Linux","X64"]') || 'ubuntu-latest' }}
     steps:
@@ -119,10 +119,15 @@ jobs:
 
           EOF
 
+      - name: Point rolling tag at this build
+        run: |
+          git tag -f dev-rolling "${GITHUB_SHA}"
+          git push --force origin refs/tags/dev-rolling
+
       - name: Publish rolling dev release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: dev-latest
+          tag_name: dev-rolling
           target_commitish: ${{ github.sha }}
           name: qabas dev (rolling)
           prerelease: true
@@ -140,15 +145,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Remove previous Windows assets from dev-latest
+      - name: Remove previous Windows assets from dev-rolling
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view dev-latest --json assets --jq '.assets[].name' |
+          gh release view dev-rolling --json assets --jq '.assets[].name' |
             while IFS= read -r asset; do
               case "$asset" in
                 qabas_dev_windows_*.exe|qabas_dev_windows_*.msi|install.ps1)
-                  gh release delete-asset dev-latest "$asset" --yes
+                  gh release delete-asset dev-rolling "$asset" --yes
                   ;;
               esac
             done

@@ -154,7 +154,7 @@ with a pipe, pass it to `sudo bash` (for example, `curl … | sudo VERSION=1.0.0
 ### Dev channel (auto-published on push to `dev`)
 
 Every push to the `dev` **branch** publishes a rolling GitHub prerelease tagged
-**`dev-latest`** (not `dev`, so the branch and tag names do not collide).
+**`dev-rolling`** (not `dev`, so the branch and tag names do not collide).
 Assets are still named `qabas_dev_*`. Install with `VERSION=dev`:
 
 ```bash
@@ -663,7 +663,7 @@ second operation start alongside it.
 
 Stable CLI releases publish the release's `install.sh` to GitHub Pages at
 `https://install.qabas.one/install.sh`. The Pages deployment runs automatically
-after a successful tagged release; the rolling `dev-latest` release does not
+after a successful tagged release; the rolling `dev-rolling` release does not
 replace the stable installer.
 
 Pages is configured in this repository with the **GitHub Actions** build source

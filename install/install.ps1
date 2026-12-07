@@ -188,8 +188,8 @@ switch ($env:PROCESSOR_ARCHITECTURE) {
 }
 
 function Normalize-Tag([string]$Value) {
-    # Branch is "dev"; rolling release tag is "dev-latest" (avoids branch/tag name clash).
-    if ($Value -eq "dev") { return "dev-latest" }
+    # Branch is "dev"; rolling release tag is "dev-rolling" (avoids branch/tag name clash).
+    if ($Value -eq "dev") { return "dev-rolling" }
     if ($Value.StartsWith("v")) { return $Value }
     if ($Value.StartsWith("dev")) { return $Value }
     return "v$Value"
@@ -316,7 +316,7 @@ function Verify-Signature([string]$Path, [string]$Tag) {
         Log "WARNING: skipping Authenticode signature check for $name (-SkipSignatureCheck)"
         return
     }
-    if ($Tag -eq "dev-latest") {
+    if ($Tag -eq "dev-rolling") {
         Log "dev channel builds are not code-signed; skipping Authenticode signature check"
         return
     }
@@ -445,8 +445,8 @@ if (-not $CliOnly) {
 }
 
 $Tag = Resolve-Tag
-# Asset basename uses channel id "dev"; GitHub tag is "dev-latest".
-if ($Tag -eq "dev-latest" -or $Version -eq "dev") {
+# Asset basename uses channel id "dev"; GitHub tag is "dev-rolling".
+if ($Tag -eq "dev-rolling" -or $Version -eq "dev") {
     $SemVer = "dev"
 } elseif ($Tag.StartsWith("v")) {
     $SemVer = $Tag.Substring(1)

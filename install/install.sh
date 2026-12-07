@@ -9,7 +9,7 @@
 #
 # Private GitHub repos (do NOT use github.com/.../releases/download — returns 404):
 #   export GITHUB_TOKEN="$(gh auth token)"
-#   gh release download dev-latest -R qabas1/qabas1-cli -p install.sh -O /tmp/install.sh
+#   gh release download dev-rolling -R qabas1/qabas1-cli -p install.sh -O /tmp/install.sh
 #   VERSION=dev sudo -E bash /tmp/install.sh --cli-only --force
 # Or API raw:
 #   curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" \
@@ -377,9 +377,9 @@ installed_product_version() {
 
 normalize_tag() {
   local v="$1"
-  # Branch is "dev"; rolling release tag is "dev-latest" (avoids branch/tag name clash).
+  # Branch is "dev"; rolling release tag is "dev-rolling" (avoids branch/tag name clash).
   if [[ "${v}" == "dev" ]]; then
-    printf 'dev-latest\n'
+    printf 'dev-rolling\n'
   elif [[ "${v}" == v* ]]; then
     printf '%s\n' "${v}"
   elif [[ "${v}" == dev* ]]; then
@@ -626,8 +626,8 @@ run_product_step() {
 }
 
 TAG="$(resolve_tag)"
-# Asset basename uses channel id "dev"; GitHub tag is "dev-latest".
-if [[ "${TAG}" == "dev-latest" || "${VERSION}" == "dev" ]]; then
+# Asset basename uses channel id "dev"; GitHub tag is "dev-rolling".
+if [[ "${TAG}" == "dev-rolling" || "${VERSION}" == "dev" ]]; then
   SEMVER="dev"
 elif [[ "${TAG}" == v* ]]; then
   SEMVER="${TAG#v}"
