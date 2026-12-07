@@ -172,6 +172,7 @@ component images to the **last pushed** GHCR package version (GitHub Packages
 Image pins do not come from the deploy catalog YAML. Infra images (Postgres,
 Redis, MinIO, Gotenberg, jsreport) use the defaults from the fetched compose file.
 
+
 ```bash
 sudo -E qabas auth login --username YOUR_GITHUB_USER
 sudo qabas deploy dev
