@@ -79,6 +79,18 @@ func (r *Runtime) UpServices(p paths.Paths, env []string, services []string, bui
 	return r.docker(p, env, args...)
 }
 
+// UpScopedServices reconciles only the selected services. Compose's default
+// dependency traversal can otherwise recreate unrelated containers during a
+// component deploy.
+func (r *Runtime) UpScopedServices(p paths.Paths, env []string, services []string) error {
+	if len(services) == 0 {
+		return fmt.Errorf("scoped deploy requires at least one compose service")
+	}
+	args := []string{"up", "-d", "--no-deps", "--wait", "--wait-timeout", "180"}
+	args = append(args, services...)
+	return r.docker(p, env, args...)
+}
+
 // ScaleAPI reconciles only the API service, preserving the rest of the stack.
 func (r *Runtime) ScaleAPI(p paths.Paths, env []string, replicas int) error {
 	return r.docker(p, env, "up", "-d", "--no-deps", "--wait", "--wait-timeout", "180", "--scale", fmt.Sprintf("api=%d", replicas), "api")

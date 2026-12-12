@@ -303,7 +303,7 @@ func (e *Engine) Run(opt Options, backupFn func() (string, error)) error {
 				e.recordFailure(opt, plan, err)
 				return err
 			}
-			if err := e.Runtime.UpServices(e.Paths, env, plan.PullServices, false, true); err != nil {
+			if err := e.Runtime.UpScopedServices(e.Paths, env, plan.PullServices); err != nil {
 				e.recordFailure(opt, plan, err)
 				return exitcode.Wrap(exitcode.Health, err)
 			}
