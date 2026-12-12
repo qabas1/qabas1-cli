@@ -41,6 +41,7 @@ type Plan struct {
 	To             string            `json:"to"`
 	Channel        string            `json:"channel"`
 	Service        string            `json:"service,omitempty"`
+	SwitchStrategy string            `json:"switchStrategy,omitempty"`
 	ImageSelector  string            `json:"imageSelector,omitempty"`
 	BackupRequired bool              `json:"backupRequired"`
 	LeavingDev     bool              `json:"leavingDev,omitempty"`
@@ -73,6 +74,7 @@ type Engine struct {
 	DevComponentResolver func(httpClient *http.Client, owner, service, username, token string) (manifest.Component, error)
 	ComponentResolver    func(httpClient *http.Client, owner, service, spec, username, token string) (manifest.Component, error)
 	BeforeSwitch         func() error
+	ScopedSwitch         func(env []string, services []string) error
 	// LogRotation reports whether container log rotation should be turned on
 	// when not yet enabled (nil: only keep an existing overlay in sync).
 	LogRotation func() bool

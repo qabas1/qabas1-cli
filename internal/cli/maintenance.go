@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/qabas1/qabas1-cli/internal/config"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -44,6 +46,13 @@ var (
 		}
 		return nil
 	}
+	edgeTestNginx = func(container string) error {
+		out, err := exec.Command("docker", "exec", container, "nginx", "-t").CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("edge nginx config test: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
 )
 
 type edgeLayout struct {
@@ -59,6 +68,7 @@ func newMaintenanceCmd(f *flags) *cobra.Command {
 	var untilText string
 	var forDuration time.Duration
 	var pagePath string
+	var service string
 	cmd := &cobra.Command{
 		Use:   "maintenance",
 		Short: "Control maintenance mode",
@@ -78,21 +88,29 @@ func newMaintenanceCmd(f *flags) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				st.Maintenance = on
+				var until time.Time
 				if on {
-					until, err := maintenanceUntil(untilText, forDuration)
+					until, err = maintenanceUntil(untilText, forDuration)
 					if err != nil {
 						return err
 					}
-					st.MaintenanceUntil = until
-				} else {
-					st.MaintenanceUntil = time.Time{}
 				}
 				if f.DryRun {
-					e.Out.Printf("would set maintenance=%v\n", on)
+					e.Out.Printf("would set maintenance=%v service=%s\n", on, service)
 					return nil
 				}
-				if err := setMaintenanceMode(e.Paths, &st, on, st.MaintenanceUntil, pagePath); err != nil {
+				if service != "" {
+					cfg, err := config.Load(e.Paths)
+					if err != nil {
+						return err
+					}
+					if err := setServiceMaintenanceMode(e.Paths, &st, cfg, service, on, until); err != nil {
+						return err
+					}
+					e.Out.Printf("maintenance mode %v for %s\n", on, service)
+					return nil
+				}
+				if err := setMaintenanceMode(e.Paths, &st, on, until, pagePath); err != nil {
 					return err
 				}
 				if on {
@@ -116,6 +134,17 @@ func newMaintenanceCmd(f *flags) *cobra.Command {
 			if f.JSON {
 				return e.Out.Encode(st)
 			}
+			if service != "" {
+				if service != "app" && service != "dash" && service != "siraj" {
+					return fmt.Errorf("service %q does not support scoped maintenance", service)
+				}
+				if until, ok := st.ServiceMaintenance[service]; ok {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s on until %s\n", service, until.Local().Format("2006-01-02 15:04 MST"))
+				} else {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s off\n", service)
+				}
+				return nil
+			}
 			if st.Maintenance {
 				if st.MaintenanceUntil.IsZero() {
 					fmt.Fprintln(cmd.OutOrStdout(), "on")
@@ -125,12 +154,18 @@ func newMaintenanceCmd(f *flags) *cobra.Command {
 			} else {
 				fmt.Fprintln(cmd.OutOrStdout(), "off")
 			}
+			for _, name := range []string{"app", "dash", "siraj"} {
+				if until, ok := st.ServiceMaintenance[name]; ok {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s on until %s\n", name, until.Local().Format("2006-01-02 15:04 MST"))
+				}
+			}
 			return nil
 		}},
 	)
 	cmd.PersistentFlags().DurationVar(&forDuration, "for", 30*time.Minute, "expected maintenance duration")
 	cmd.PersistentFlags().StringVar(&untilText, "until", "", "expected return time (RFC3339 or local YYYY-MM-DD HH:MM)")
 	cmd.PersistentFlags().StringVar(&pagePath, "page", "", "HTML template for the maintenance page (overrides QABAS_MAINTENANCE_PAGE)")
+	cmd.PersistentFlags().StringVar(&service, "service", "", "limit maintenance to app, dash, or siraj")
 	return cmd
 }
 
@@ -327,6 +362,157 @@ func disableEdgeMaintenance() error {
 	return reloadEdgeNginx(layout.Container)
 }
 
+func serviceMaintenanceHost(cfg config.Config, service string) (string, error) {
+	domains := cfg.EffectiveDomains()
+	var host string
+	switch service {
+	case "app":
+		host = domains.App
+	case "dash":
+		host = domains.Dash
+	case "siraj":
+		host = domains.Siraj
+	default:
+		return "", fmt.Errorf("service %q does not support scoped maintenance", service)
+	}
+	if host == "" || strings.ContainsAny(host, "/\\ \t\r\n$;{}") {
+		return "", fmt.Errorf("invalid maintenance domain for %s: %q", service, host)
+	}
+	return host, nil
+}
+
+func setServiceMaintenanceMode(p paths.Paths, st *state.State, cfg config.Config, service string, on bool, until time.Time) error {
+	host, err := serviceMaintenanceHost(cfg, service)
+	if err != nil {
+		return err
+	}
+	layout, err := resolveEdgeLayout()
+	if err != nil {
+		return err
+	}
+	if err := verifyMaintenanceInclude(layout); err != nil {
+		return err
+	}
+	if err := verifyScopedMaintenanceInclude(layout, host); err != nil {
+		return err
+	}
+	if _, err := edgeDockerLookPath("docker"); err != nil {
+		return fmt.Errorf("scoped maintenance requires Docker to reload edge nginx: %w", err)
+	}
+	flag := filepath.Join(layout.HTMLDir, "qabas1-maintenance-"+host+".enabled")
+	if on {
+		html, err := maintenanceHTML(until, resolveMaintenancePagePath(""))
+		if err != nil {
+			return err
+		}
+		if err := writeMaintenancePage(layout, html); err != nil {
+			return err
+		}
+		if err := writeMaintenanceInclude(layout, until, html); err != nil {
+			return err
+		}
+		if err := os.WriteFile(flag, []byte(until.Format(time.RFC3339)+"\n"), 0o644); err != nil {
+			return err
+		}
+	} else if err := os.Remove(flag); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := edgeTestNginx(layout.Container); err != nil {
+		if on {
+			_ = os.Remove(flag)
+		}
+		return err
+	}
+	if err := reloadEdgeNginx(layout.Container); err != nil {
+		if on {
+			_ = os.Remove(flag)
+		}
+		return err
+	}
+	if st.ServiceMaintenance == nil {
+		st.ServiceMaintenance = make(map[string]time.Time)
+	}
+	if on {
+		st.ServiceMaintenance[service] = until
+	} else {
+		delete(st.ServiceMaintenance, service)
+	}
+	return state.Save(p, *st)
+}
+
+func scopedMaintenanceReady(cfg config.Config, service string) error {
+	host, err := serviceMaintenanceHost(cfg, service)
+	if err != nil {
+		return err
+	}
+	layout, err := resolveEdgeLayout()
+	if err != nil {
+		return err
+	}
+	if err := verifyMaintenanceInclude(layout); err != nil {
+		return err
+	}
+	if err := verifyScopedMaintenanceInclude(layout, host); err != nil {
+		return err
+	}
+	if _, err := edgeDockerLookPath("docker"); err != nil {
+		return fmt.Errorf("scoped maintenance requires Docker: %w", err)
+	}
+	return nil
+}
+
+func verifyScopedMaintenanceInclude(layout edgeLayout, host string) error {
+	files, err := maintenanceVerifyPaths(layout)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, path := range files {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, block := range edgeServerBlocks(string(body), host) {
+			found = true
+			if !confHasMaintenanceInclude(block) {
+				return exitcode.New(exitcode.InvalidInput, "edge server block for %s lacks the maintenance include", host)
+			}
+		}
+	}
+	if found {
+		return nil
+	}
+	return exitcode.NewHint(exitcode.InvalidInput,
+		"add the Qabas maintenance include to the edge server block for "+host,
+		"edge configuration for %s does not include scoped maintenance", host)
+}
+
+var serverBlockStart = regexp.MustCompile(`\bserver\s*\{`)
+
+func edgeServerBlocks(conf, host string) []string {
+	var out []string
+	serverName := regexp.MustCompile(`\bserver_name\s+[^;]*\b` + regexp.QuoteMeta(host) + `\b`)
+	for _, loc := range serverBlockStart.FindAllStringIndex(conf, -1) {
+		depth := 0
+		for i := loc[1] - 1; i < len(conf); i++ {
+			switch conf[i] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					block := conf[loc[0] : i+1]
+					if serverName.MatchString(block) {
+						out = append(out, block)
+					}
+					i = len(conf)
+				}
+			}
+		}
+	}
+	return out
+}
+
 func writeMaintenancePage(layout edgeLayout, html string) error {
 	if err := os.MkdirAll(layout.HTMLDir, 0o755); err != nil {
 		return err
@@ -348,7 +534,10 @@ add_header Cache-Control "no-store" always;
 if (-f %s) {
     return 503 %s;
 }
-`, retryAfter, layout.FlagURI, strconv.Quote(compactHTML(html)))
+if (-f /usr/share/nginx/html/qabas1-maintenance-$host.enabled) {
+    return 503 %s;
+}
+`, retryAfter, layout.FlagURI, strconv.Quote(compactHTML(html)), strconv.Quote(compactHTML(html)))
 	return os.WriteFile(filepath.Join(layout.IncludesDir, "qabas1-maintenance.conf"), []byte(body), 0o644)
 }
 

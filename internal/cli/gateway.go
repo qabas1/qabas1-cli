@@ -38,6 +38,10 @@ func installedGatewayContainerID(e *env) (string, error) {
 }
 
 func gatewayConfig(domains config.Domains) (string, error) {
+	return gatewayConfigBackend(domains, "", "")
+}
+
+func gatewayConfigBackend(domains config.Domains, targetService, backend string) (string, error) {
 	routes := []struct{ host, upstream string }{
 		{domains.API, "http://api:3030"}, {domains.App, "http://app:8080"},
 		{domains.Dash, "http://dash:8080"}, {domains.Siraj, "http://siraj:8080"},
@@ -60,6 +64,9 @@ func gatewayConfig(domains config.Domains) (string, error) {
 		{"app", "app:8080"}, {"dash", "dash:8080"}, {"siraj", "siraj:8080"},
 		{"minio", "minio:9000"}, {"minio_console", "minio:9001"},
 	} {
+		if service.name == targetService && backend != "" {
+			service.address = backend + ":8080"
+		}
 		fmt.Fprintf(&b, "  upstream qabas_%s { zone qabas_%s 64k; server %s resolve; }\n", service.name, service.name, service.address)
 	}
 	b.WriteString("  server { listen 8080 default_server; server_name _; location = /__gateway/health { return 200 'ok'; } location / { return 404; } }\n")

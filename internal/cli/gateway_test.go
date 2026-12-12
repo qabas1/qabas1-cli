@@ -11,6 +11,23 @@ import (
 	"github.com/qabas1/qabas1-cli/internal/paths"
 )
 
+func TestGatewayBackendOverrideOnlyChangesSelectedService(t *testing.T) {
+	cfg := config.Default()
+	cfg.Domain = "qabas.one"
+	got, err := gatewayConfigBackend(cfg.EffectiveDomains(), "app", "qabas-app-candidate-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "server qabas-app-candidate-123:8080 resolve") {
+		t.Fatal("candidate backend missing")
+	}
+	for _, want := range []string{"server dash:8080 resolve", "server siraj:8080 resolve", "server api:3030 resolve"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("unrelated route changed: %s", want)
+		}
+	}
+}
+
 func TestGatewayConfigRoutesDomainsAndScaledAPI(t *testing.T) {
 	cfg := config.Default()
 	cfg.Domain = "qabas.one"

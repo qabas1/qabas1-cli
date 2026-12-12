@@ -122,6 +122,26 @@ func autopilotDeps(ctx context.Context, e *env) autopilot.Deps {
 	if !st.Installed() {
 		return d
 	}
+	d.Tasks = append(d.Tasks, autopilot.Task{Name: "service-maintenance-expiry", Run: func() (string, uint64, error) {
+		if deploy.IncompletePhase(st.Phase) {
+			return "", 0, nil
+		}
+		var ended []string
+		for _, service := range []string{"app", "dash", "siraj"} {
+			until, ok := st.ServiceMaintenance[service]
+			if !ok || until.IsZero() || !time.Now().After(until.Add(autopilot.MaintenanceGrace)) {
+				continue
+			}
+			if err := setServiceMaintenanceMode(e.Paths, &st, cfg, service, false, time.Time{}); err != nil {
+				return strings.Join(ended, ","), 0, err
+			}
+			ended = append(ended, service)
+		}
+		if len(ended) == 0 {
+			return "", 0, nil
+		}
+		return "service maintenance ended: " + strings.Join(ended, ", "), 0, nil
+	}})
 	env := compose.EnvForInstalledRelease(e.Paths, st.CurrentRelease)
 	d.Healable = !st.Maintenance && !deploy.IncompletePhase(st.Phase)
 	d.Services = func() ([]compose.ServiceStatus, error) { return rt.ServiceStatus(e.Paths, env, st.CurrentRelease) }

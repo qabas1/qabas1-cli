@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -267,6 +268,16 @@ func runDeploy(f *flags, opt deploy.Options) error {
 		if err != nil {
 			return err
 		}
+		if st.Installed() && !deployPlanIsNoop(plan) && plan.Blocked == "" && (plan.Service == "app" || plan.Service == "dash" || plan.Service == "siraj") {
+			if blueGreenReady(e, cfg, plan.Service) {
+				plan.SwitchStrategy = "gateway-handoff"
+			} else {
+				plan.SwitchStrategy = "scoped-maintenance"
+				if err := scopedMaintenanceReady(cfg, plan.Service); err != nil {
+					plan.Blocked = fmt.Sprintf("scoped deploy requires service-specific edge maintenance: %v", err)
+				}
+			}
+		}
 		human := deploy.FormatPlan(plan)
 		if f.JSON {
 			if err := e.Out.Encode(plan); err != nil {
@@ -322,7 +333,7 @@ func runDeploy(f *flags, opt deploy.Options) error {
 		}); err != nil {
 			return wrapErr(err)
 		}
-		propagateToReplicas(e)
+		propagateToReplicas(e, plan.Service)
 		return nil
 	})
 }
@@ -330,7 +341,10 @@ func runDeploy(f *flags, opt deploy.Options) error {
 // propagateToReplicas pushes the new release to every replica after a successful deploy
 // on the writer (best effort: a replica failure never fails the deploy; the operator
 // sees it and can re-run `qabas replica sync --all --restart`).
-func propagateToReplicas(e *env) {
+func propagateToReplicas(e *env, service string) {
+	if service != "app" && service != "dash" && service != "siraj" {
+		service = ""
+	}
 	if os.Getenv("QABAS_SKIP_REPLICA_SYNC") == "1" {
 		return
 	}
@@ -345,14 +359,58 @@ func propagateToReplicas(e *env) {
 	}
 	defer re.Close()
 	e.Out.Println("propagating release to replicas ...")
-	if err := syncReplicas(context.Background(), e, re, nil, true); err != nil {
-		e.Out.Warnf("%v; retry with: sudo qabas replica sync --all --restart\n", err)
+	if err := syncReplicas(context.Background(), e, re, nil, true, service); err != nil {
+		retry := "sudo qabas replica sync --all --restart"
+		if service != "" {
+			retry += " --service " + service
+		}
+		e.Out.Warnf("%v; retry with: %s\n", err, retry)
 	}
 }
 
 func runDeployWithMaintenance(e *env, eng *deploy.Engine, opt deploy.Options, plan *deploy.Plan, run func() error) error {
 	if opt.Action != deploy.ActionDeploy || !eng.State.Installed() || eng.State.Maintenance || deployPlanIsNoop(plan) {
 		return run()
+	}
+	if plan.Service == "app" || plan.Service == "dash" || plan.Service == "siraj" {
+		if gatewayCandidateRoute(e, plan.Service) {
+			return exitcode.NewHint(exitcode.InvalidInput,
+				"finish recovery of the previous candidate, then run `sudo qabas gateway apply` before redeploying",
+				"gateway still routes %s to a deployment candidate", plan.Service)
+		}
+		if blueGreenReady(e, eng.Config, plan.Service) {
+			eng.ScopedSwitch = func(env []string, services []string) error {
+				return runBlueGreen(e, eng.Config, eng.Runtime, plan.Service, env, services)
+			}
+			e.Out.Printf("using gateway handoff for %s\n", plan.Service)
+			return run()
+		}
+		if _, alreadyOn := eng.State.ServiceMaintenance[plan.Service]; alreadyOn {
+			return run()
+		}
+		enabled := false
+		eng.BeforeSwitch = func() error {
+			until := time.Now().Add(automaticDeployMaintenanceDuration).UTC()
+			if err := setServiceMaintenanceMode(e.Paths, &eng.State, eng.Config, plan.Service, true, until); err != nil {
+				return err
+			}
+			enabled = true
+			e.Out.Printf("maintenance mode on for %s until %s\n", plan.Service, until.Local().Format("2006-01-02 15:04 MST"))
+			return nil
+		}
+		if err := run(); err != nil {
+			if enabled {
+				e.Out.Printf("deployment failed; maintenance for %s remains on\n", plan.Service)
+			}
+			return err
+		}
+		if enabled {
+			if err := setServiceMaintenanceMode(e.Paths, &eng.State, eng.Config, plan.Service, false, time.Time{}); err != nil {
+				return err
+			}
+			e.Out.Printf("maintenance mode off for %s\n", plan.Service)
+		}
+		return nil
 	}
 
 	maintenanceEnabled := false

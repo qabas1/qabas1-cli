@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"github.com/qabas1/qabas1-cli/internal/config"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,61 @@ import (
 	"github.com/qabas1/qabas1-cli/internal/paths"
 	"github.com/qabas1/qabas1-cli/internal/state"
 )
+
+func TestScopedMaintenanceDoesNotSetGlobalFlag(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("QABAS_EDGE_NGINX_DIR", root)
+	confDir := filepath.Join(root, "conf.d")
+	if err := os.MkdirAll(confDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(confDir, "app.conf"), []byte("server { server_name app.example.com; include /etc/nginx/includes/qabas1-maintenance.conf; }"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldLook, oldReload, oldTest := edgeDockerLookPath, edgeReloadNginx, edgeTestNginx
+	edgeDockerLookPath = func(string) (string, error) { return "docker", nil }
+	edgeReloadNginx = func(string) error { return nil }
+	edgeTestNginx = func(string) error { return nil }
+	t.Cleanup(func() { edgeDockerLookPath, edgeReloadNginx, edgeTestNginx = oldLook, oldReload, oldTest })
+	p := paths.Paths{StateDir: t.TempDir()}
+	st := state.State{}
+	cfg := config.Config{Domains: config.Domains{App: "app.example.com"}}
+	until := time.Now().Add(time.Hour)
+	if err := setServiceMaintenanceMode(p, &st, cfg, "app", true, until); err != nil {
+		t.Fatal(err)
+	}
+	if st.Maintenance {
+		t.Fatal("global maintenance enabled")
+	}
+	if _, err := os.Stat(filepath.Join(root, "html", "qabas1-maintenance-app.example.com.enabled")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "html", "qabas1-maintenance.enabled")); !os.IsNotExist(err) {
+		t.Fatalf("global flag exists: %v", err)
+	}
+	include, err := os.ReadFile(filepath.Join(root, "includes", "qabas1-maintenance.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(include), "qabas1-maintenance-$host.enabled") {
+		t.Fatal("host-specific flag absent")
+	}
+	if err := setServiceMaintenanceMode(p, &st, cfg, "app", false, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "html", "qabas1-maintenance-app.example.com.enabled")); !os.IsNotExist(err) {
+		t.Fatalf("scoped flag remains: %v", err)
+	}
+}
+
+func TestEdgeServerBlocksKeepHostsSeparate(t *testing.T) {
+	conf := `server { server_name app.example.com; location / { proxy_pass http://app:8080; } }
+server { server_name dash.example.com; include /etc/nginx/includes/qabas1-maintenance.conf; location / { proxy_pass http://gateway:8080; } }`
+	blocks := edgeServerBlocks(conf, "app.example.com")
+	if len(blocks) != 1 || strings.Contains(blocks[0], "gateway:8080") || confHasMaintenanceInclude(blocks[0]) {
+		t.Fatalf("wrong app server blocks: %#v", blocks)
+	}
+}
 
 func TestLayoutFromRoot(t *testing.T) {
 	layout := layoutFromRoot("/srv/edge/nginx", "edge-nginx")

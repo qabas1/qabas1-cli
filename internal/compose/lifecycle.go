@@ -91,6 +91,28 @@ func (r *Runtime) UpScopedServices(p paths.Paths, env []string, services []strin
 	return r.docker(p, env, args...)
 }
 
+// StartCandidate creates a one-off copy of a frontend with the target image
+// while the canonical Compose container continues to serve requests.
+func (r *Runtime) StartCandidate(p paths.Paths, env []string, service, name string) error {
+	return r.docker(p, env, "run", "-d", "--no-deps", "--name", name, service)
+}
+
+func (r *Runtime) CandidateHealth(name string) (string, error) {
+	var out, stderr bytes.Buffer
+	if err := r.Run("docker", []string{"inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}", name}, os.Environ(), &out, &stderr); err != nil {
+		return "", fmt.Errorf("inspect candidate %s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
+func (r *Runtime) RemoveCandidate(name string) error {
+	var out, stderr bytes.Buffer
+	if err := r.Run("docker", []string{"rm", "-f", name}, os.Environ(), &out, &stderr); err != nil {
+		return fmt.Errorf("remove candidate %s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
 // ScaleAPI reconciles only the API service, preserving the rest of the stack.
 func (r *Runtime) ScaleAPI(p paths.Paths, env []string, replicas int) error {
 	return r.docker(p, env, "up", "-d", "--no-deps", "--wait", "--wait-timeout", "180", "--scale", fmt.Sprintf("api=%d", replicas), "api")

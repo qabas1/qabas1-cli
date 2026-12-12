@@ -10,14 +10,15 @@ import (
 )
 
 type State struct {
-	CurrentRelease   string    `json:"currentRelease,omitempty"`
-	PreviousRelease  string    `json:"previousRelease,omitempty"`
-	DeployedAt       time.Time `json:"deployedAt,omitempty"`
-	Maintenance      bool      `json:"maintenance"`
-	MaintenanceUntil time.Time `json:"maintenanceUntil,omitempty"`
-	TargetRelease    string    `json:"targetRelease,omitempty"`
-	LastError        string    `json:"lastError,omitempty"`
-	Phase            string    `json:"phase,omitempty"`
+	CurrentRelease     string               `json:"currentRelease,omitempty"`
+	PreviousRelease    string               `json:"previousRelease,omitempty"`
+	DeployedAt         time.Time            `json:"deployedAt,omitempty"`
+	Maintenance        bool                 `json:"maintenance"`
+	MaintenanceUntil   time.Time            `json:"maintenanceUntil,omitempty"`
+	ServiceMaintenance map[string]time.Time `json:"serviceMaintenance,omitempty"`
+	TargetRelease      string               `json:"targetRelease,omitempty"`
+	LastError          string               `json:"lastError,omitempty"`
+	Phase              string               `json:"phase,omitempty"`
 }
 
 func Load(p paths.Paths) (State, error) {

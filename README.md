@@ -346,8 +346,8 @@ passwords with `QABAS_DOZZLE_PASSWORD` / `QABAS_GRAFANA_PASSWORD` before first
 `qabas uninstall` only uninstalls the CLI package (`apt remove qabas` on
 Debian/Ubuntu). It does not stop or delete the QabasOne system.
 
-Maintenance mode serves a static page through `edge-nginx` for the app and
-dashboard hosts while preserving the running services. The CLI discovers the
+Maintenance mode serves a static page through `edge-nginx` for configured
+service hosts while preserving the running services. The CLI discovers the
 edge layout from `QABAS_EDGE_NGINX_DIR` or from the running edge container
 mounts; it never edits operator-owned nginx `.conf` files. Edge server blocks
 must already include the maintenance snippet (checked in once in the edge
@@ -363,6 +363,9 @@ sudo qabas maintenance on --until "2026-08-30 18:00"
 sudo qabas maintenance on --page /etc/qabasone/maintenance.html
 qabas maintenance status
 sudo qabas maintenance off
+sudo qabas maintenance on --service app --for 30m
+qabas maintenance status --service app
+sudo qabas maintenance off --service app
 ```
 
 For an existing installation, `qabas deploy <version>` automatically enables
@@ -370,6 +373,20 @@ maintenance mode before changing the release and disables it after a successful
 deploy. If deployment fails or is interrupted, maintenance remains on until the
 operator runs `sudo qabas maintenance off`. Maintenance that was already enabled
 manually is left unchanged.
+
+Scoped `qabas deploy app`, `dash`, and `siraj` uses a gateway handoff when the
+CLI-managed gateway and edge routing can be verified: it starts a healthy
+candidate, routes that host to it, recreates the canonical container, and
+routes back. Other hosts remain available. If the gateway path is unavailable,
+the CLI uses maintenance only on the target host. The edge must mount its HTML
+and includes directories and include the snippet in that host's server block.
+If the CLI cannot find this layout or reload edge Nginx, scoped deployment
+stops before recreating the service container. After a failed fallback deploy,
+remove the scoped page after recovery with `qabas maintenance off --service
+app` (substitute `dash` or `siraj`). A failed gateway handoff leaves the
+healthy candidate serving and prints its container name for recovery.
+Cluster replicas receive a service-only Compose update after the writer
+commits; their target host can have a short interruption during that update.
 
 Custom page HTML may use `{{.Until}}` for the expected return time. `--page`
 overrides `QABAS_MAINTENANCE_PAGE`; both override the built-in page.

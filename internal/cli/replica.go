@@ -675,6 +675,7 @@ func newReplicaVerifyCmd(f *flags) *cobra.Command {
 
 func newReplicaSyncCmd(f *flags) *cobra.Command {
 	var all, restart bool
+	var service string
 	cmd := &cobra.Command{
 		Use:   "sync [name]",
 		Short: "Push the writer's release, config and registry to replicas",
@@ -688,6 +689,9 @@ Replicas never run migrations; schema changes arrive through WAL.`,
 		ValidArgsFunction: completeReplicaNodes,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e := load(f)
+			if service != "" && (!restart || (service != "app" && service != "dash" && service != "siraj")) {
+				return exitcode.New(exitcode.InvalidInput, "--service requires --restart and app, dash, or siraj")
+			}
 			if (len(args) == 0) == !all {
 				return exitcode.New(exitcode.InvalidInput, "pass a replica name or --all")
 			}
@@ -708,17 +712,21 @@ Replicas never run migrations; schema changes arrive through WAL.`,
 				for _, err := range re.PruneInvites(cmd.Context()) {
 					e.Out.Warnf("%v\n", err)
 				}
-				return syncReplicas(cmd.Context(), e, re, args, restart)
+				return syncReplicas(cmd.Context(), e, re, args, restart, service)
 			})
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "sync every replica")
 	cmd.Flags().BoolVar(&restart, "restart", false, "pull images and recreate the replica stack")
+	cmd.Flags().StringVar(&service, "service", "", "restart only app, dash, or siraj")
 	return cmd
 }
 
-func syncReplicas(ctx context.Context, e *env, re *replica.Engine, names []string, restart bool) error {
+func syncReplicas(ctx context.Context, e *env, re *replica.Engine, names []string, restart bool, service ...string) error {
 	opt := replica.SyncOptions{Restart: restart}
+	if len(service) > 0 {
+		opt.Service = service[0]
+	}
 	results := map[string]error{}
 	if len(names) == 0 {
 		results = re.SyncAll(ctx, opt)

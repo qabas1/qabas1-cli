@@ -100,6 +100,7 @@ func (e *Engine) Status(ctx context.Context, only ...string) []NodeStatus {
 type SyncOptions struct {
 	// Restart pulls images and recreates the stack (release propagation).
 	Restart bool
+	Service string
 }
 
 // Sync re-materializes a standby's stack files (compose bundle, env, pins, registry,
@@ -122,6 +123,16 @@ func (e *Engine) Sync(ctx context.Context, name string, opt SyncOptions) error {
 	}
 	if !opt.Restart {
 		return nil
+	}
+	if opt.Service != "" {
+		if opt.Service != "app" && opt.Service != "dash" && opt.Service != "siraj" {
+			return fmt.Errorf("unsupported scoped replica service %q", opt.Service)
+		}
+		if _, err := e.Compose(ctx, name, ro, "pull --quiet "+opt.Service); err != nil {
+			return err
+		}
+		_, err := e.Compose(ctx, name, ro, "up -d --no-deps --wait --wait-timeout 180 "+opt.Service)
+		return err
 	}
 	if _, err := e.Compose(ctx, name, ro, "pull --quiet"); err != nil {
 		return err
