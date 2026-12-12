@@ -46,7 +46,7 @@ func CheckTrack(apiBase, track string) (*Info, error) {
 	track = normalizeTrack(track)
 	u := strings.TrimRight(apiBase, "/") + "/repos/" + repo + "/releases/latest"
 	if track == "dev" {
-		u = strings.TrimRight(apiBase, "/") + "/repos/" + repo + "/releases/tags/dev-latest"
+		u = strings.TrimRight(apiBase, "/") + "/repos/" + repo + "/releases/tags/dev-rolling"
 	}
 	req, err := http.NewRequest(http.MethodGet, u, nil)
 	if err != nil {
@@ -116,7 +116,7 @@ func normalizeTrack(track string) string {
 	switch strings.ToLower(strings.TrimSpace(track)) {
 	case "", "stable":
 		return "stable"
-	case "dev", "dev-latest":
+	case "dev", "dev-rolling":
 		return "dev"
 	default:
 		return track
@@ -124,7 +124,7 @@ func normalizeTrack(track string) string {
 }
 
 func releaseVersion(tag string) string {
-	if tag == "dev-latest" {
+	if tag == "dev-rolling" {
 		return "dev"
 	}
 	return strings.TrimPrefix(tag, "v")

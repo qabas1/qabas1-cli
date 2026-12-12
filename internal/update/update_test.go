@@ -55,13 +55,13 @@ func TestVerifyChecksumMismatch(t *testing.T) {
 	}
 }
 
-func TestCheckTrackDevUsesDevLatestAssets(t *testing.T) {
+func TestCheckTrackDevUsesDevRollingAssets(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/repos/qabas1/qabas1-cli/releases/tags/dev-latest") {
+		if !strings.HasSuffix(r.URL.Path, "/repos/qabas1/qabas1-cli/releases/tags/dev-rolling") {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		resp := map[string]any{
-			"tag_name": "dev-latest",
+			"tag_name": "dev-rolling",
 			"assets": []map[string]any{
 				{"id": 1, "name": "SHA256SUMS", "browser_download_url": serverURL(r) + "/SHA256SUMS"},
 				{"id": 2, "name": "qabas_dev_" + runtimePair() + ".deb", "browser_download_url": serverURL(r) + "/qabas.deb"},
