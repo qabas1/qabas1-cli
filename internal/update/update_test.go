@@ -62,6 +62,7 @@ func TestCheckTrackDevUsesDevRollingAssets(t *testing.T) {
 		}
 		resp := map[string]any{
 			"tag_name": "dev-rolling",
+			"body":     "## qabas dev\nCLI-Commit: 1234567890abcdef1234567890abcdef12345678\n",
 			"assets": []map[string]any{
 				{"id": 1, "name": "SHA256SUMS", "browser_download_url": serverURL(r) + "/SHA256SUMS"},
 				{"id": 2, "name": "qabas_dev_" + runtimePair() + ".deb", "browser_download_url": serverURL(r) + "/qabas.deb"},
@@ -79,6 +80,9 @@ func TestCheckTrackDevUsesDevRollingAssets(t *testing.T) {
 	}
 	if info.Latest != "dev" {
 		t.Fatalf("expected latest dev, got %q", info.Latest)
+	}
+	if info.Commit != "1234567890abcdef1234567890abcdef12345678" {
+		t.Fatalf("expected release commit, got %q", info.Commit)
 	}
 	// Linux CI has dpkg (.deb); a test binary on Windows is not under Program Files (.exe).
 	wantSuffix := ".deb"

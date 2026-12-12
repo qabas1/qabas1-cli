@@ -38,6 +38,9 @@ func newVersionCmd(f *flags) *cobra.Command {
 				return e.Out.Encode(v)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "qabas CLI          %s\n", version.Version)
+			if version.Commit != "none" {
+				fmt.Fprintf(cmd.OutOrStdout(), "CLI commit         %s\n", version.Commit)
+			}
 			fmt.Fprintf(cmd.OutOrStdout(), "QabasOne           %s\n", dash(st.CurrentRelease))
 			if st.CurrentRelease != "" {
 				if b, err := os.ReadFile(filepath.Join(e.Paths.Releases(), st.CurrentRelease+".yaml")); err == nil {
@@ -76,6 +79,12 @@ func newUpdateCmd(f *flags) *cobra.Command {
 				return e.Out.Encode(info)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Current qabas CLI: %s\nTarget qabas CLI:  %s\n", info.Current, info.Latest)
+			if info.CurrentCommit != "" && info.CurrentCommit != "none" {
+				fmt.Fprintf(cmd.OutOrStdout(), "Current commit:    %s\n", info.CurrentCommit)
+			}
+			if info.Commit != "" {
+				fmt.Fprintf(cmd.OutOrStdout(), "Target commit:     %s\n", info.Commit)
+			}
 			if track != "dev" && !update.NeedsUpdate(info.Current, info.Latest) {
 				e.Out.Println("Already up to date.")
 				return nil

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -26,13 +27,15 @@ import (
 const repo = "qabas1/qabas1-cli"
 
 type Info struct {
-	Current string `json:"current"`
-	Latest  string `json:"latest"`
-	Track   string `json:"track,omitempty"`
-	Asset   string `json:"asset,omitempty"`
-	URL     string `json:"url,omitempty"`
-	SumsURL string `json:"sumsUrl,omitempty"`
-	Private bool   `json:"private,omitempty"`
+	Current       string `json:"current"`
+	CurrentCommit string `json:"currentCommit,omitempty"`
+	Latest        string `json:"latest"`
+	Commit        string `json:"commit,omitempty"`
+	Track         string `json:"track,omitempty"`
+	Asset         string `json:"asset,omitempty"`
+	URL           string `json:"url,omitempty"`
+	SumsURL       string `json:"sumsUrl,omitempty"`
+	Private       bool   `json:"private,omitempty"`
 }
 
 func Check(apiBase string) (*Info, error) {
@@ -76,6 +79,7 @@ func CheckTrack(apiBase, track string) (*Info, error) {
 	}
 	var rel struct {
 		Tag    string `json:"tag_name"`
+		Body   string `json:"body"`
 		Assets []struct {
 			ID   int    `json:"id"`
 			Name string `json:"name"`
@@ -86,7 +90,10 @@ func CheckTrack(apiBase, track string) (*Info, error) {
 		return nil, err
 	}
 	latest := releaseVersion(rel.Tag)
-	info := &Info{Current: version.Version, Latest: latest, Track: track}
+	info := &Info{Current: version.Version, CurrentCommit: version.Commit, Latest: latest, Track: track}
+	if match := releaseCommitPattern.FindStringSubmatch(rel.Body); len(match) == 2 {
+		info.Commit = match[1]
+	}
 	token := release.GitHubToken()
 	for _, a := range rel.Assets {
 		if a.Name == "SHA256SUMS" {
@@ -111,6 +118,8 @@ pick:
 	}
 	return info, nil
 }
+
+var releaseCommitPattern = regexp.MustCompile(`(?m)^CLI-Commit:\s*([0-9a-fA-F]{40})\s*$`)
 
 func normalizeTrack(track string) string {
 	switch strings.ToLower(strings.TrimSpace(track)) {

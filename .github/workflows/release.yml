@@ -226,6 +226,8 @@ jobs:
           body: |
             ## qabas CLI ${{ needs.verify.outputs.version }}
 
+            CLI-Commit: ${{ github.sha }}
+
             QabasOne product releases live in `qabas1-deploy`. This repository ships the `qabas` CLI only.
 
             ### Install (Linux)

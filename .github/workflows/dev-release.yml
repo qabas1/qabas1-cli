@@ -106,6 +106,8 @@ jobs:
           cat > "${RUNNER_TEMP}/dev-release-notes.md" <<EOF
           ## qabas dev (rolling)
 
+          CLI-Commit: ${GITHUB_SHA}
+
           Built from \`dev\` @ [\`${SHORT}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}).
 
           ### Install (Linux)
