@@ -11,6 +11,27 @@ qabas1-cli     = deployment engine
 qabas1-deploy  = release database / deployment definitions
 ```
 
+## Self-hosted CI runners
+
+When the organization variable `SELF_HOSTED` is `true`, Linux jobs in this
+repository require `self-hosted`, `Linux`, `X64`, `qabas`, and `cli` labels.
+Linux jobs in `qabas1-deploy` use the same labels with `deploy` instead of
+`cli`. Windows packaging uses GitHub-hosted Windows runners because this pool
+has no Windows runner.
+
+The [runner provisioning script](scripts/provisioning.sh) can extend the
+existing `shared-01` runner and its selected runner group to both repositories:
+
+```bash
+sudo install -m 700 scripts/provisioning.sh /srv/gh.runners/pro.sh
+sudo /srv/gh.runners/pro.sh enable-cli-deploy
+sudo /srv/gh.runners/pro.sh status
+```
+
+For additional capacity, run `sudo /srv/gh.runners/pro.sh scale cli 1` or
+`sudo /srv/gh.runners/pro.sh scale deploy 1`. The script requires the
+configured runner group to contain exactly the six private Qabas repositories.
+
 ## Install
 
 ### Linux

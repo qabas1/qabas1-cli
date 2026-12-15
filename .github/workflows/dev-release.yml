@@ -21,7 +21,7 @@ env:
 jobs:
   linux:
     name: Linux (verify + build)
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","Linux","X64","ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","Linux","X64","qabas","cli"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,7 +86,7 @@ jobs:
   release:
     name: Publish dev-rolling
     needs: linux
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","Linux","X64"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","Linux","X64","qabas","cli"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
