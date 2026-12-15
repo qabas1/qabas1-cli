@@ -609,6 +609,31 @@ func TestDeployScopedServiceMergesOneComponent(t *testing.T) {
 	}
 }
 
+func TestDeployMultipleServicesMergesOnce(t *testing.T) {
+	e := engine(t, "1.1", "")
+	digests := [4]string{"sha256:api", "sha256:app", "sha256:dash", "sha256:siraj"}
+	writeInstalledRelease(t, e, "1.1", digests)
+	e.DevComponentResolver = func(_ *http.Client, _, service, _, _ string) (manifest.Component, error) {
+		return manifest.Component{Version: "1.2", Image: "ghcr.io/qabas1/qabas1-" + service + ":1.2", Digest: "sha256:new" + service}, nil
+	}
+	plan, err := e.BuildPlan(deploy.Options{Action: deploy.ActionDeploy, Spec: "dev", Services: []string{"api", "app"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Target.Components.API.Digest != "sha256:newapi" || plan.Target.Components.App.Digest != "sha256:newapp" {
+		t.Fatalf("selected digests not merged: %#v", plan.Target.Components)
+	}
+	if plan.Target.Components.Dash.Digest != digests[2] || plan.Target.Components.Siraj.Digest != digests[3] {
+		t.Fatalf("unselected digests changed: %#v", plan.Target.Components)
+	}
+	if !strings.Contains(strings.Join(plan.PullServices, ","), "printables-worker") {
+		t.Fatalf("API workers missing: %v", plan.PullServices)
+	}
+	if !strings.Contains(deploy.FormatPlan(plan), "Deploy api,app (dev)") {
+		t.Fatal("missing multi-service heading")
+	}
+}
+
 func TestDeployScopedServiceSameDigestSkips(t *testing.T) {
 	e := engine(t, "1.1", "")
 	digests := [4]string{"sha256:api", "sha256:app", "sha256:dash", "sha256:siraj"}

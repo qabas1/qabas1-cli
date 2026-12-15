@@ -26,7 +26,8 @@ type Options struct {
 	Action         Action
 	Spec           string
 	Channel        string
-	Service        string // product component for scoped deploy: api|app|dash|siraj
+	Service        string   // product component for scoped deploy: api|app|dash|siraj
+	Services       []string // multiple product components for one atomic scoped deploy
 	AllowDowngrade bool
 	Force          bool
 	DryRun         bool
@@ -41,6 +42,7 @@ type Plan struct {
 	To             string            `json:"to"`
 	Channel        string            `json:"channel"`
 	Service        string            `json:"service,omitempty"`
+	Services       []string          `json:"services,omitempty"`
 	SwitchStrategy string            `json:"switchStrategy,omitempty"`
 	ImageSelector  string            `json:"imageSelector,omitempty"`
 	BackupRequired bool              `json:"backupRequired"`

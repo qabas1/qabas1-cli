@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
@@ -26,6 +27,9 @@ func (e *Engine) BuildPlan(opt Options) (*Plan, error) {
 	}
 
 	service := strings.ToLower(strings.TrimSpace(opt.Service))
+	if len(opt.Services) > 0 {
+		return e.buildMultiDevPlan(opt, channel)
+	}
 	if service != "" {
 		return e.buildScopedDevPlan(opt, channel, service)
 	}
@@ -119,6 +123,93 @@ func (e *Engine) BuildPlan(opt Options) (*Plan, error) {
 
 	plan.BackupRequired = e.State.Installed() && !opt.NoBackup && opt.Action != ActionInstall
 	setPullTargets(plan, current, e.State.Installed(), opt.Force)
+	return plan, nil
+}
+
+// buildMultiDevPlan resolves every requested digest before creating a single
+// target release. No installed state is changed until all resolutions succeed.
+func (e *Engine) buildMultiDevPlan(opt Options, channel string) (*Plan, error) {
+	if opt.Spec != "dev" || !e.State.Installed() {
+		return nil, exitcode.New(exitcode.InvalidInput, "multi-service deploy requires --dev and an existing installation")
+	}
+	current, err := e.currentManifest()
+	if err != nil {
+		return nil, err
+	}
+	if current == nil {
+		return nil, exitcode.New(exitcode.InvalidInput, "installed release metadata is required")
+	}
+	services := opt.Services
+	if len(services) < 2 || len(services) > 4 {
+		return nil, exitcode.New(exitcode.InvalidInput, "specify 2 to 4 product services")
+	}
+	seen := map[string]bool{}
+	for _, service := range services {
+		if componentPtr(current, service) == nil || seen[service] {
+			return nil, exitcode.New(exitcode.InvalidInput, "invalid or duplicate product service %q", service)
+		}
+		seen[service] = true
+	}
+	components := make([]manifest.Component, len(services))
+	errs := make([]error, len(services))
+	var wg sync.WaitGroup
+	for i, service := range services {
+		wg.Add(1)
+		go func(i int, service string) {
+			defer wg.Done()
+			components[i], errs[i] = e.resolveDevComponent(service)
+		}(i, service)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			return nil, fmt.Errorf("resolve %s: %w", services[i], err)
+		}
+	}
+	now := time.Now().UTC()
+	target := *current
+	target.Raw = nil
+	for i, service := range services {
+		*componentPtr(&target, service) = components[i]
+	}
+	target.Release.Channel = "dev"
+	target.Release.ReleasedAt = now.Format(time.RFC3339)
+	target.Release.Version = nextDevVersion(current.Release.Version, now)
+	for _, service := range services {
+		if c := componentPtr(&target, service); c != nil && !isSemVer(c.Version) {
+			c.Version = target.Release.Version
+		}
+	}
+	if err := target.Validate(); err != nil {
+		return nil, err
+	}
+	if err := target.CheckCompatibility(); err != nil {
+		return nil, err
+	}
+	if err := target.CheckCLI(version.Version); err != nil {
+		return nil, err
+	}
+	plan := &Plan{Action: opt.Action, From: e.State.CurrentRelease, To: target.Release.Version,
+		Channel: "dev", Services: append([]string(nil), services...), ImageSelector: "dev", Target: &target,
+		API:            Change{From: current.Components.API.Version, To: target.Components.API.Version},
+		App:            Change{From: current.Components.App.Version, To: target.Components.App.Version},
+		Dash:           Change{From: current.Components.Dash.Version, To: target.Components.Dash.Version},
+		Siraj:          Change{From: current.Components.Siraj.Version, To: target.Components.Siraj.Version},
+		Steps:          []string{"PREPARE", "VALIDATE", "BACKUP", "PULL", "SWITCH", "VERIFY", "COMMIT"},
+		BackupRequired: !opt.NoBackup}
+	for _, service := range services {
+		if service == "api" {
+			plan.Steps = []string{"PREPARE", "VALIDATE", "BACKUP", "PULL", "MIGRATE", "SWITCH", "VERIFY", "COMMIT"}
+		}
+		if !sameComponentDigest(current, &target, service) {
+			plan.PullServices = append(plan.PullServices, compose.DeployComposeServices(service)...)
+		}
+	}
+	if len(plan.PullServices) == 0 {
+		plan.To = plan.From
+		plan.Steps = []string{"already-at-target"}
+		plan.BackupRequired = false
+	}
 	return plan, nil
 }
 
@@ -485,7 +576,9 @@ func FormatPlan(plan *Plan) string {
 		b.WriteByte('\n')
 		return b.String()
 	}
-	if plan.Service != "" {
+	if len(plan.Services) > 0 {
+		fmt.Fprintf(&b, "Deploy %s (%s)\n", strings.Join(plan.Services, ","), plan.ImageSelector)
+	} else if plan.Service != "" {
 		fmt.Fprintf(&b, "Deploy %s (%s)\n", plan.Service, plan.ImageSelector)
 		if plan.SwitchStrategy != "" {
 			fmt.Fprintf(&b, "Switch: %s\n", plan.SwitchStrategy)

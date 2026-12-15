@@ -24,6 +24,11 @@ func (e *Engine) Run(opt Options, backupFn func() (string, error)) error {
 	if err != nil {
 		return err
 	}
+	return e.RunPlan(opt, plan, backupFn)
+}
+
+func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error)) error {
+	var err error
 	if plan.Blocked != "" {
 		return exitcode.New(exitcode.Compatibility, "%s", plan.Blocked)
 	}
@@ -59,7 +64,7 @@ func (e *Engine) Run(opt Options, backupFn func() (string, error)) error {
 	// Check release assets before writing phase, config, or credentials. A sparse
 	// deploy repository should fail with a useful error and leave the VPS intact.
 	var bundle []byte
-	if plan.Service == "" {
+	if plan.Service == "" && len(plan.Services) == 0 {
 		bundle, err = e.Client.FetchCompose()
 	} else {
 		bundle, err = os.ReadFile(e.Paths.ComposeFile())
@@ -69,7 +74,7 @@ func (e *Engine) Run(opt Options, backupFn func() (string, error)) error {
 	}
 	var catalogRaw []byte
 	var catalog []secrets.Secret
-	if plan.Service == "" {
+	if plan.Service == "" && len(plan.Services) == 0 {
 		catalogRaw, err = e.Client.FetchOptionalComposeFile("secrets.yaml")
 		if err != nil {
 			return fmt.Errorf("fetch compose/secrets.yaml: %w", err)
@@ -142,15 +147,14 @@ func (e *Engine) Run(opt Options, backupFn func() (string, error)) error {
 
 	e.setPhase("VALIDATE", "")
 	env := compose.ImageEnv(plan.Target, e.Paths)
-	scoped := plan.Service != ""
+	scoped := plan.Service != "" || len(plan.Services) > 0
 	if scoped {
-		// Keep live compose; only refresh image pins for the merged release.
+		// Validate the merged image pins against the live compose bundle.
 		if err := e.Runtime.Config(e.Paths, env); err != nil {
 			return err
 		}
 	} else {
-		// Stage compose under compose.yaml.next; promote only at SWITCH so an
-		// interrupt before SWITCH leaves live compose on the installed release.
+		// Stage compose under compose.yaml.next; promote only at SWITCH.
 		if err := compose.WriteBundleNext(e.Paths, bundle); err != nil {
 			return err
 		}
@@ -166,7 +170,34 @@ func (e *Engine) Run(opt Options, backupFn func() (string, error)) error {
 	if err := e.abortIfInterrupted(opt, plan, "", "VALIDATE"); err != nil {
 		return err
 	}
-	if scoped {
+	if scoped && len(plan.Services) > 0 {
+		body, readErr := os.ReadFile(e.Paths.ComposeFile())
+		if readErr != nil {
+			return readErr
+		}
+		current, currentErr := e.currentManifest()
+		if currentErr != nil {
+			return currentErr
+		}
+		plan.PullServices = nil
+		seen := map[string]bool{}
+		for _, service := range plan.Services {
+			if current != nil && sameComponentDigest(current, plan.Target, service) {
+				continue
+			}
+			key := map[string]string{"api": "QABASONE_API_IMAGE", "app": "QABASONE_APP_IMAGE", "dash": "QABASONE_DASH_IMAGE", "siraj": "QABASONE_SIRAJ_IMAGE"}[service]
+			found, findErr := compose.ServicesForImage(body, key)
+			if findErr != nil {
+				return findErr
+			}
+			for _, name := range found {
+				if !seen[name] {
+					seen[name] = true
+					plan.PullServices = append(plan.PullServices, name)
+				}
+			}
+		}
+	} else if scoped {
 		body, err := os.ReadFile(e.Paths.ComposeFile())
 		if err != nil {
 			return err
@@ -239,7 +270,7 @@ func (e *Engine) Run(opt Options, backupFn func() (string, error)) error {
 	if err != nil {
 		return err
 	}
-	if !scoped || plan.Service == "api" {
+	if !scoped || plan.Service == "api" || containsService(plan.PullServices, "api") {
 		if err := e.Runtime.VerifyAPIWorkerEntrypoints(plan.Target, env); err != nil {
 			return err
 		}
@@ -257,7 +288,7 @@ func (e *Engine) Run(opt Options, backupFn func() (string, error)) error {
 			return err
 		}
 	}
-	if !scoped || plan.Service == "api" {
+	if !scoped || plan.Service == "api" || containsService(plan.PullServices, "api") {
 		e.setPhase("MIGRATE", "")
 	}
 	e.setPhase("SWITCH", "")
@@ -272,7 +303,7 @@ func (e *Engine) Run(opt Options, backupFn func() (string, error)) error {
 		if err := compose.SaveReleaseCopy(e.Paths, plan.Target); err != nil {
 			return err
 		}
-		if !scoped || plan.Service == "api" {
+		if !scoped || plan.Service == "api" || containsService(plan.PullServices, "api") {
 			// Heal/apply migrations with the promoted API image before starting the stack.
 			// Compose `up` still runs migrate via depends_on; this makes P3009 already-exists
 			// failures recoverable without leaving api/workers down.
@@ -367,13 +398,24 @@ func (e *Engine) Run(opt Options, backupFn func() (string, error)) error {
 			Status: "success",
 		})
 		_ = os.WriteFile(filepath.Join(e.Paths.Deployments(), fmt.Sprintf("%s.json", plan.To)), []byte(fmt.Sprintf(`{"release":%q,"at":%q}`+"\n", plan.To, e.State.DeployedAt.Format(time.RFC3339))), 0o640)
-		if plan.Service != "" {
+		if len(plan.Services) > 0 {
+			e.Out.Printf("QabasOne %s deployed (%s).\n", plan.To, strings.Join(plan.Services, ","))
+		} else if plan.Service != "" {
 			e.Out.Printf("QabasOne %s deployed (%s).\n", plan.To, plan.Service)
 		} else {
 			e.Out.Printf("QabasOne %s deployed.\n", plan.To)
 		}
 		return nil
 	})
+}
+
+func containsService(services []string, service string) bool {
+	for _, s := range services {
+		if s == service {
+			return true
+		}
+	}
+	return false
 }
 
 // Docker retains successfully downloaded layers between attempts. Retrying the

@@ -91,10 +91,12 @@ Special: "dev" fetches compose/templates from qabas1-deploy@dev and pins
 component images to the last-pushed GHCR package versions.
 
 Scoped: "deploy <service> --dev" refreshes one component from last-pushed GHCR.
+"deploy api,app,dash --dev" refreshes several components in one deployment.
 "deploy <service> <selector>" pins a published image tag, version, or digest.`,
 		Example: `  sudo qabas deploy 2.8.0
   sudo qabas deploy dev
   sudo qabas deploy api --dev
+  sudo qabas deploy api,app,dash --dev
   sudo qabas deploy app 2.8.0
   sudo qabas deploy api sha256:abc123... --allow-downgrade
   sudo qabas deploy 2.8.0 --dry-run`,
@@ -109,6 +111,7 @@ Scoped: "deploy <service> --dev" refreshes one component from last-pushed GHCR.
 		ValidArgsFunction: completeDeployArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var spec, service string
+			var services []string
 			var err error
 			if len(args) == 2 {
 				if dev {
@@ -124,7 +127,15 @@ Scoped: "deploy <service> --dev" refreshes one component from last-pushed GHCR.
 					return exitcode.New(exitcode.InvalidInput, "image selector is required")
 				}
 			} else {
-				spec, service, err = parseDeployArg(args[0], dev)
+				if strings.Contains(args[0], ",") {
+					if !dev {
+						return exitcode.New(exitcode.InvalidInput, "multiple services require --dev")
+					}
+					services, err = parseDeployServices(args[0])
+					spec = "dev"
+				} else {
+					spec, service, err = parseDeployArg(args[0], dev)
+				}
 			}
 			if err != nil {
 				return err
@@ -133,6 +144,7 @@ Scoped: "deploy <service> --dev" refreshes one component from last-pushed GHCR.
 				Action:         deploy.ActionDeploy,
 				Spec:           spec,
 				Service:        service,
+				Services:       services,
 				AllowDowngrade: allowDowngrade,
 				Channel:        load(f).channel(),
 				DryRun:         f.DryRun,
@@ -140,9 +152,30 @@ Scoped: "deploy <service> --dev" refreshes one component from last-pushed GHCR.
 			})
 		},
 	}
-	cmd.Flags().BoolVar(&dev, "dev", false, "deploy one product service from last-pushed GHCR (api|app|dash|siraj)")
+	cmd.Flags().BoolVar(&dev, "dev", false, "deploy product services from last-pushed GHCR (api|app|dash|siraj)")
 	cmd.Flags().BoolVar(&allowDowngrade, "allow-downgrade", false, "allow an older or unverified API image in a scoped deploy")
 	return cmd
+}
+
+func parseDeployServices(arg string) ([]string, error) {
+	parts := strings.Split(arg, ",")
+	if len(parts) < 2 || len(parts) > 4 {
+		return nil, exitcode.New(exitcode.InvalidInput, "specify 2 to 4 product services")
+	}
+	seen := make(map[string]bool, len(parts))
+	services := make([]string, 0, len(parts))
+	for _, part := range parts {
+		service, ok := compose.ProductService(strings.TrimSpace(part))
+		if !ok {
+			return nil, exitcode.New(exitcode.InvalidInput, "%q is not a deployable product service", part)
+		}
+		if seen[service] {
+			return nil, exitcode.New(exitcode.InvalidInput, "duplicate product service %q", service)
+		}
+		seen[service] = true
+		services = append(services, service)
+	}
+	return services, nil
 }
 
 // parseDeployArg disambiguates versioned deploy vs scoped `deploy <service> --dev`.
@@ -268,6 +301,15 @@ func runDeploy(f *flags, opt deploy.Options) error {
 		if err != nil {
 			return err
 		}
+		for _, service := range plan.Services {
+			if deployPlanIsNoop(plan) {
+				break
+			}
+			if service != "api" && gatewayCandidateRoute(e, service) {
+				plan.Blocked = fmt.Sprintf("gateway still routes %s to a deployment candidate; finish recovery and run `sudo qabas gateway apply`", service)
+				break
+			}
+		}
 		if st.Installed() && !deployPlanIsNoop(plan) && plan.Blocked == "" && (plan.Service == "app" || plan.Service == "dash" || plan.Service == "siraj") {
 			if blueGreenReady(e, cfg, plan.Service) {
 				plan.SwitchStrategy = "gateway-handoff"
@@ -329,7 +371,7 @@ func runDeploy(f *flags, opt deploy.Options) error {
 			backupFn = nil
 		}
 		if err := runDeployWithMaintenance(e, eng, opt, plan, func() error {
-			return eng.Run(opt, backupFn)
+			return eng.RunPlan(opt, plan, backupFn)
 		}); err != nil {
 			return wrapErr(err)
 		}

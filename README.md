@@ -204,6 +204,17 @@ sudo qabas deploy dash --dev
 sudo qabas deploy siraj --dev
 ```
 
+To refresh several components in one deploy, separate their names with commas:
+
+```bash
+sudo qabas deploy api,app,dash --dev
+```
+
+The CLI resolves the requested image digests concurrently, then performs one
+backup, Compose pull, switch, verification, and state commit. API workers are
+included when `api` is selected. All requested names must be distinct product
+components (`api`, `app`, `dash`, or `siraj`).
+
 
 To deploy one published image, select its version, tag, full SHA-256 digest,
 or a unique digest prefix (at least 12 hex characters):

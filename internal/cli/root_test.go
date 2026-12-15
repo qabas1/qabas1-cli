@@ -142,6 +142,15 @@ func TestDeployServiceWithoutDevErrors(t *testing.T) {
 	}
 }
 
+func TestDeployMultipleServicesRejectsDuplicate(t *testing.T) {
+	root := cli.NewRoot()
+	root.SetArgs([]string{"deploy", "api,api", "--dev"})
+	err := root.Execute()
+	if err == nil || !strings.Contains(err.Error(), "duplicate product service") {
+		t.Fatalf("expected duplicate error, got %v", err)
+	}
+}
+
 func TestDeployDevFlagWithoutServiceErrors(t *testing.T) {
 	root := cli.NewRoot()
 	buf := &bytes.Buffer{}
