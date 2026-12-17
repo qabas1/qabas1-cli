@@ -41,6 +41,7 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 		if err := e.Runtime.EnsureEdgeNetwork(compose.ImageEnv(plan.Target, e.Paths)); err != nil {
 			return err
 		}
+		e.ensureTelemetryNetwork(compose.ImageEnv(plan.Target, e.Paths))
 		e.Out.Printf("QabasOne %s is already installed.\n", e.State.CurrentRelease)
 		return nil
 	}
@@ -353,6 +354,7 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 			e.recordFailure(opt, plan, err)
 			return exitcode.Wrap(exitcode.Health, err)
 		}
+		e.ensureTelemetryNetwork(env)
 
 		e.setPhase("VERIFY", "")
 		ps, err := e.Runtime.Ps(e.Paths, env)
@@ -407,6 +409,12 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 		}
 		return nil
 	})
+}
+
+func (e *Engine) ensureTelemetryNetwork(env []string) {
+	if err := e.Runtime.EnsureTelemetryNetwork(env); err != nil && e.Out != nil {
+		e.Out.Warnf("telemetry network unavailable; product services remain running without telemetry: %v\n", err)
+	}
 }
 
 func containsService(services []string, service string) bool {

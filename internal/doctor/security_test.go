@@ -31,7 +31,7 @@ func fakeDocker(t *testing.T) func(args ...string) (string, error) {
 		case strings.HasPrefix(joined, "ps -q"):
 			return "ccc\n", nil
 		case strings.HasPrefix(joined, "system df"):
-			return "qabas1-logs_loki_data 6.5GB\nother 1GB\n", nil
+			return "qabas1-logs_loki_data 6.5GB\nqabas1-logs_prometheus_data 1GB\nqabas1-logs_tempo_data 2GB\nother 1GB\n", nil
 		}
 		return "", nil
 	}
@@ -54,13 +54,18 @@ func TestSecurityChecksFlagsRisks(t *testing.T) {
 			t.Errorf("%s: security checks must never be error level", c.Name)
 		}
 	}
-	want := map[string]bool{"secret-age": false, "log-rotation": false, "resource-limits": false, "exposure": false, "docker-socket": true, "loki-volume": false}
+	want := map[string]bool{
+		"secret-age": false, "log-rotation": false, "resource-limits": false,
+		"exposure": false, "docker-socket": true, "loki-volume": false,
+		"prometheus-volume": true, "tempo-volume": true,
+	}
 	for name, ok := range want {
 		c, found := byName[name]
 		if !found {
 			t.Errorf("missing check %s", name)
 			continue
 		}
+
 		if c.OK != ok {
 			t.Errorf("%s ok=%v want %v (%s)", name, c.OK, ok, c.Detail)
 		}
@@ -70,6 +75,21 @@ func TestSecurityChecksFlagsRisks(t *testing.T) {
 	}
 	if !strings.Contains(byName["exposure"].Detail, "qabas1-postgres:5432") || strings.Contains(byName["exposure"].Detail, "443") {
 		t.Errorf("exposure detail = %q", byName["exposure"].Detail)
+	}
+}
+
+func TestObservabilityVolumeBytes(t *testing.T) {
+	docker := func(args ...string) (string, error) {
+		if strings.Join(args, " ") != `system df -v --format {{range .Volumes}}{{.Name}} {{.Size}}{{"\n"}}{{end}}` {
+			t.Fatalf("unexpected docker args: %v", args)
+		}
+		return "qabas1-logs_prometheus_data 1.5GB\nqabas1-logs_tempo_data 750MB\n", nil
+	}
+	if got := ObservabilityVolumeBytes(docker, "qabas1-logs_prometheus_data"); got != 1500000000 {
+		t.Fatalf("Prometheus volume size = %d, want 1500000000", got)
+	}
+	if got := ObservabilityVolumeBytes(docker, "qabas1-logs_tempo_data"); got != 750000000 {
+		t.Fatalf("Tempo volume size = %d, want 750000000", got)
 	}
 }
 

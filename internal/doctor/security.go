@@ -183,6 +183,25 @@ func SecurityChecks(p paths.Paths, installed bool, pr SecurityProbes) []Check {
 		}
 		add("loki-volume", ok, d)
 	}
+	for _, store := range []struct {
+		check     string
+		name      string
+		volume    string
+		retention string
+		env       string
+	}{
+		{"prometheus-volume", "Prometheus", observability.PrometheusVolume, observability.PrometheusRetention(), observability.EnvMetricsRetention},
+		{"tempo-volume", "Tempo", observability.TempoVolume, observability.TempoRetention(), observability.EnvTracesRetention},
+	} {
+		if n := ObservabilityVolumeBytes(pr.Docker, store.volume); n > 0 {
+			ok := n < LokiVolumeWarnBytes
+			d := store.name + " volume " + sysinfo.HumanBytes(n) + ", retention " + store.retention
+			if !ok {
+				d += " — lower " + store.env + " and rerun: qabas logs ui up --full"
+			}
+			add(store.check, ok, d)
+		}
+	}
 	return out
 }
 
@@ -272,13 +291,18 @@ func socketMounts(docker func(args ...string) (string, error)) []string {
 
 // LokiVolumeBytes is the size of the logs UI Loki volume (0 when absent).
 func LokiVolumeBytes(docker func(args ...string) (string, error)) uint64 {
+	return ObservabilityVolumeBytes(docker, observability.LokiVolume)
+}
+
+// ObservabilityVolumeBytes returns a named observability storage volume's size.
+func ObservabilityVolumeBytes(docker func(args ...string) (string, error), volume string) uint64 {
 	out, err := docker("system", "df", "-v", "--format", `{{range .Volumes}}{{.Name}} {{.Size}}{{"\n"}}{{end}}`)
 	if err != nil {
 		return 0
 	}
 	for _, line := range strings.Split(out, "\n") {
 		name, size, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if ok && name == observability.LokiVolume {
+		if ok && name == volume {
 			return sysinfo.ParseSize(size)
 		}
 	}

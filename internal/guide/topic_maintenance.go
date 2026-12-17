@@ -55,11 +55,11 @@ func buildMaintenance(f Facts, _ Vars) Doc {
 		{Title: "Logs", Where: WhereHere, Steps: []Step{
 			{Text: "Container logs from the CLI.",
 				Commands: []string{"qabas logs", "qabas logs api", "qabas logs -f api"}},
-			{Text: "Local logs web UI (Dozzle); --full adds Loki + Grafana for searchable history.",
-				Commands: []string{"qabas logs ui up", "qabas logs ui up --full", "qabas logs ui open", "qabas logs ui open --grafana", "qabas logs ui status", "qabas logs ui down"}},
-			{Text: "How every log is bounded (qabas.log, history, container logs, Loki) and how big each is now.",
+			{Text: "Local logs web UI (Dozzle); --full adds Alloy, Loki, Prometheus, Tempo, and Grafana.",
+				Commands: []string{"qabas logs ui up", "qabas logs ui up --full", "qabas logs ui verify", "qabas logs ui open", "qabas logs ui open --grafana", "qabas logs ui status", "qabas logs ui down"}},
+			{Text: "How logs and telemetry retention are bounded (qabas.log, history, container logs, Loki, Prometheus, and Tempo).",
 				Commands: []string{"qabas logs retention", "sudo qabas logs retention --apply", "qabas history --all"},
-				Notes:    []string{"Loki keeps 7 days by default; set QABAS_LOGS_RETENTION=14d before qabas logs ui up --full."}},
+				Notes:    []string{"Defaults: Loki 7d, Prometheus 15d, Tempo 168h. Override with QABAS_LOGS_RETENTION, QABAS_METRICS_RETENTION, or QABAS_TRACES_RETENTION."}},
 		}},
 		{Title: "Secrets, limits and security", Where: WhereHere, Intro: []string{
 			"Doctor warns (never fails) about loose secret permissions, secrets older than 180 days, " +

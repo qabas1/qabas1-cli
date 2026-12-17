@@ -12,6 +12,7 @@ func TestLogsUICommandsRegistered(t *testing.T) {
 		{"logs", "ui", "down"},
 		{"logs", "ui", "status"},
 		{"logs", "ui", "open"},
+		{"logs", "ui", "verify"},
 	}
 	for _, path := range cases {
 		cmd, _, err := root.Find(path)

@@ -15,7 +15,7 @@ func newLogsCmd(f *flags) *cobra.Command {
 		Long: `Show logs for all QabasOne services, or one service (api, app, dash, siraj, postgres, minio, …).
 
 Use "qabas logs ui" to start a localhost web UI (Dozzle) for realtime viewing.
-Optional --full adds Loki + Grafana for searchable history.
+Optional --full adds Loki, Prometheus, Tempo, Alloy, and Grafana.
 
 The logs UI runs as a separate Docker Compose project (qabas1-logs) and does
 not affect qabas up/down of the product stack. It binds to 127.0.0.1 only and
@@ -61,12 +61,14 @@ Retention: "qabas logs retention" shows how every log is bounded.`,
 func newLogsUICmd(f *flags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ui",
-		Short: "Localhost realtime logs web UI",
+		Short: "Localhost logs and telemetry UI",
 		Long: `Manage the localhost logs web UI (Dozzle, optional Loki/Grafana).
 
 Requires Docker. Binds to 127.0.0.1 only. Containers run without capabilities on a
 read-only filesystem and reach Docker only through a GET-only socket proxy.
-Loki keeps logs for QABAS_LOGS_RETENTION (default 7d).`,
+Loki, Prometheus, and Tempo retention are configurable with
+QABAS_LOGS_RETENTION (7d), QABAS_METRICS_RETENTION (15d), and
+QABAS_TRACES_RETENTION (168h).`,
 		Args: cobra.NoArgs,
 		RunE: parentHelp(),
 	}
@@ -75,6 +77,7 @@ Loki keeps logs for QABAS_LOGS_RETENTION (default 7d).`,
 		newLogsUIDownCmd(f),
 		newLogsUIStatusCmd(f),
 		newLogsUIOpenCmd(f),
+		newLogsUIVerifyCmd(f),
 	)
 	return cmd
 }
@@ -84,17 +87,18 @@ func newLogsUIUpCmd(f *flags) *cobra.Command {
 	var port int
 	cmd := &cobra.Command{
 		Use:   "up",
-		Short: "Start the localhost logs UI",
+		Short: "Start the localhost logs and telemetry UI",
 		Long: `Start Dozzle on localhost for realtime QabasOne container logs.
 
-With --full, also start Grafana Alloy, Loki, and Grafana for searchable history.
+With --full, also start Grafana Alloy, Loki, Prometheus, Tempo, and Grafana.
 By default only containers from Compose project "qabasone" are shown; use --all
 to include every local Docker container.
 
 Auth is enabled by default (Dozzle simple auth + Grafana login). Passwords are
 generated once and stored in /etc/qabasone/logs-ui.credentials (mode 0600).
 Override with QABAS_DOZZLE_PASSWORD / QABAS_GRAFANA_PASSWORD if needed.
-Loki is not published on the host (internal network only).`,
+Telemetry ingestion and storage are only reachable on internal Docker networks;
+no OTLP, Prometheus, Tempo, or Loki ports are published on the host.`,
 		Example: `  qabas logs ui up
   qabas logs ui up --port 9999
   qabas logs ui up --full
@@ -105,7 +109,7 @@ Loki is not published on the host (internal network only).`,
 			if f.DryRun {
 				mode := "dozzle"
 				if full {
-					mode = "dozzle+loki+grafana"
+					mode = "dozzle+alloy+loki+prometheus+tempo+grafana"
 				}
 				urls := observability.ResolveURLs(opt)
 				e.Out.Printf("would start logs UI (%s) at %s\n", mode, urls.Dozzle)
@@ -154,10 +158,41 @@ Loki is not published on the host (internal network only).`,
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&full, "full", false, "also start Loki + Alloy + Grafana for searchable history")
+	cmd.Flags().BoolVar(&full, "full", false, "also start Loki, Prometheus, Tempo, Alloy, and Grafana")
 	cmd.Flags().BoolVar(&all, "all", false, "show all Docker containers (not only project qabasone)")
 	cmd.Flags().IntVar(&port, "port", 0, "Dozzle host port (default 9999 or QABAS_LOGS_UI_PORT)")
 	return cmd
+}
+
+func newLogsUIVerifyCmd(f *flags) *cobra.Command {
+	return &cobra.Command{
+		Use:     "verify",
+		Short:   "Send synthetic telemetry through the full stack",
+		Long:    "Sends explicitly marked synthetic OTLP metrics and traces, then verifies storage queries and Grafana provisioning. No product telemetry is changed.",
+		Example: "  qabas logs ui verify",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e := load(f)
+			if f.DryRun {
+				e.Out.Println("would send synthetic metrics and traces through the local observability stack")
+				return nil
+			}
+			if err := observability.NewRuntime().Verify(e.Paths); err != nil {
+				return err
+			}
+			if f.JSON {
+				return e.Out.Encode(map[string]any{
+					"verified":    true,
+					"synthetic":   true,
+					"service":     "qabas.synthetic",
+					"environment": "synthetic",
+				})
+			}
+			e.Out.Println("Synthetic metrics and traces verified through Alloy, Prometheus, Tempo, and Grafana.")
+			e.Out.Println("Data is marked service.name=qabas.synthetic, deployment.environment.name=synthetic.")
+			return nil
+		},
+	}
 }
 
 func newLogsUIDownCmd(f *flags) *cobra.Command {

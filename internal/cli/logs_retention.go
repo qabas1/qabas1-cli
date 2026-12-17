@@ -34,16 +34,30 @@ func logRetentionReport(p paths.Paths) []logRetention {
 		{Name: "containers", Path: compose.LoggingOverlayPath(p), Active: compose.LoggingOverlayEnabled(p),
 			Policy: "json-file " + compose.LogMaxSize + " x " + compose.LogMaxFiles + " per service"},
 		{Name: "loki", Active: true, Policy: "retention " + observability.LokiRetention() + " (QABAS_LOGS_RETENTION)"},
+		{Name: "prometheus", Active: true, Policy: "retention " + observability.PrometheusRetention() + " (QABAS_METRICS_RETENTION)"},
+		{Name: "tempo", Active: true, Policy: "retention " + observability.TempoRetention() + " (QABAS_TRACES_RETENTION)"},
 	}
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
 func lokiVolumeTask(docker func(args ...string) (string, error)) (string, uint64, error) {
-	n := doctor.LokiVolumeBytes(docker)
+	return observabilityVolumeTask(docker, "Loki", observability.LokiVolume, observability.EnvLogsRetention, observability.LokiRetention())
+}
+
+func prometheusVolumeTask(docker func(args ...string) (string, error)) (string, uint64, error) {
+	return observabilityVolumeTask(docker, "Prometheus", observability.PrometheusVolume, observability.EnvMetricsRetention, observability.PrometheusRetention())
+}
+
+func tempoVolumeTask(docker func(args ...string) (string, error)) (string, uint64, error) {
+	return observabilityVolumeTask(docker, "Tempo", observability.TempoVolume, observability.EnvTracesRetention, observability.TempoRetention())
+}
+
+func observabilityVolumeTask(docker func(args ...string) (string, error), name, volume, retentionEnv, retention string) (string, uint64, error) {
+	n := doctor.ObservabilityVolumeBytes(docker, volume)
 	if n > doctor.LokiVolumeWarnBytes {
-		return "", 0, fmt.Errorf("loki volume %s is %s (over %s); lower QABAS_LOGS_RETENTION (now %s) and rerun qabas logs ui up --full",
-			observability.LokiVolume, sysinfo.HumanBytes(n), sysinfo.HumanBytes(doctor.LokiVolumeWarnBytes), observability.LokiRetention())
+		return "", 0, fmt.Errorf("%s volume %s is %s (over %s); lower %s (now %s) and rerun qabas logs ui up --full",
+			name, volume, sysinfo.HumanBytes(n), sysinfo.HumanBytes(doctor.LokiVolumeWarnBytes), retentionEnv, retention)
 	}
 	return "", 0, nil
 }

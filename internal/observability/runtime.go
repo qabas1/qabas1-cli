@@ -18,7 +18,7 @@ import (
 
 // Options control how the logs UI stack is started.
 type Options struct {
-	Full bool // include Loki + Alloy + Grafana
+	Full bool // include the complete logs, metrics, and tracing stack
 	All  bool // show all Docker containers in Dozzle (no project filter)
 	Port int  // Dozzle host port (0 = default / env)
 	Wipe bool // on Down, also remove volumes
@@ -80,14 +80,22 @@ func (r *Runtime) Up(p paths.Paths, opt Options) (URLs, Credentials, error) {
 	env := append(stackEnv(opt), credentialsEnv(cred)...)
 	args := []string{"up", "-d", "--remove-orphans"}
 	if opt.Full {
+		if err := rt.EnsureTelemetryNetwork(env); err != nil {
+			return URLs{}, cred, err
+		}
 		if err := r.fixAlloyVolume(env); err != nil {
 			return URLs{}, cred, err
 		}
-		// Wait for Loki/Grafana/Alloy healthchecks.
+		// Wait for the collector, storage backends, and Grafana healthchecks.
 		args = append(args, "--wait", "--wait-timeout", "120")
 	}
 	if err := r.runCompose(p, opt.Full, env, args...); err != nil {
 		return URLs{}, cred, err
+	}
+	if opt.Full {
+		if err := rt.EnsureTelemetryNetwork(env); err != nil {
+			return URLs{}, cred, err
+		}
 	}
 	return ResolveURLs(opt), cred, nil
 }
@@ -152,19 +160,68 @@ func (r *Runtime) Status(p paths.Paths) (Status, error) {
 	return st, nil
 }
 
+// Verify sends synthetic OTLP metrics and traces through the live stack and
+// checks that both backends and their Grafana data sources can query them.
+func (r *Runtime) Verify(p paths.Paths) error {
+	rt := r.docker()
+	if !rt.Available() {
+		return exitcode.New(exitcode.InvalidInput, "docker is not installed")
+	}
+	st, err := r.Status(p)
+	if err != nil {
+		return err
+	}
+	if !st.Full || !st.Running {
+		return exitcode.NewHint(exitcode.InvalidInput,
+			"run `qabas logs ui up --full` first",
+			"synthetic telemetry verification requires the full observability stack")
+	}
+	for _, name := range []string{"alloy", "loki", "prometheus", "tempo", "grafana"} {
+		if !serviceHealthy(st.Services, name) {
+			return exitcode.NewHint(exitcode.Health,
+				"run `qabas logs ui status` and inspect the unhealthy service",
+				"synthetic telemetry verification requires healthy %s", name)
+		}
+	}
+	if err := Materialize(p); err != nil {
+		return err
+	}
+	args := r.composeArgs(p, true, "--profile", "smoke", "run", "--rm", "--no-deps", "telemetry-smoke")
+	var stderr bytes.Buffer
+	if err := rt.Run("docker", args, composeReadEnv(p), nil, &stderr); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return exitcode.New(exitcode.Health, "synthetic telemetry verification failed: %s", msg)
+	}
+	return nil
+}
+
+func serviceHealthy(rows []ServiceRow, name string) bool {
+	for _, row := range rows {
+		if row.Service != name || !strings.EqualFold(row.State, "running") {
+			continue
+		}
+		return strings.EqualFold(row.Health, "healthy")
+	}
+	return false
+}
+
 // Compose interpolates required Grafana variables even for down and ps.
 // Supply the saved credentials without creating or rotating them during reads.
 func composeReadEnv(p paths.Paths) []string {
 	env := os.Environ()
 	cred := parseCredentialsEnv(readFileString(p.LogsUICredentialsFile()))
+	user := firstNonEmpty(os.Getenv(EnvGrafanaUser), cred.User, DefaultLogsUIUser)
 	password := firstNonEmpty(os.Getenv(EnvGrafanaPassword), cred.GrafanaPassword)
 	if password == "" {
 		// The value is only used to satisfy interpolation when no credentials
 		// file exists; down and ps never start Grafana.
 		password = "unused"
 	}
-	env = withoutEnvKeys(env, EnvGrafanaPassword)
-	return append(env, EnvGrafanaPassword+"="+password)
+	env = withoutEnvKeys(env, EnvGrafanaUser, EnvGrafanaPassword)
+	return append(env, EnvGrafanaUser+"="+user, EnvGrafanaPassword+"="+password)
 }
 
 // OpenBrowser opens the Dozzle URL (best-effort).
@@ -204,7 +261,8 @@ func stackEnv(opt Options) []string {
 	grafana := envOr(EnvGrafanaPort, DefaultGrafanaPort)
 
 	env := withoutEnvKeys(os.Environ(),
-		EnvLogsUIPort, EnvDozzleFilter, EnvGrafanaPort, EnvLokiPort, EnvLogsRetention,
+		EnvLogsUIPort, EnvDozzleFilter, EnvGrafanaPort, EnvLokiPort,
+		EnvLogsRetention, EnvMetricsRetention, EnvTracesRetention,
 		EnvGrafanaUser, EnvGrafanaPassword, EnvDozzleUser, EnvDozzlePassword, EnvLogsUIUser,
 	)
 	env = append(env,
@@ -212,6 +270,8 @@ func stackEnv(opt Options) []string {
 		EnvDozzleFilter+"="+filter,
 		EnvGrafanaPort+"="+grafana,
 		EnvLogsRetention+"="+LokiRetention(),
+		EnvMetricsRetention+"="+PrometheusRetention(),
+		EnvTracesRetention+"="+TempoRetention(),
 	)
 	return env
 }
@@ -224,6 +284,27 @@ func LokiRetention() string {
 	v := strings.TrimSpace(os.Getenv(EnvLogsRetention))
 	if !retentionPattern.MatchString(v) {
 		return DefaultLogsRetention
+	}
+	return v
+}
+
+var prometheusRetentionPattern = regexp.MustCompile(`^[1-9][0-9]*(y|w|d|h|m|s)$`)
+var tempoRetentionPattern = regexp.MustCompile(`^[1-9][0-9]*(h|m|s)$`)
+
+// PrometheusRetention is QABAS_METRICS_RETENTION or the 15d default.
+func PrometheusRetention() string {
+	v := strings.TrimSpace(os.Getenv(EnvMetricsRetention))
+	if !prometheusRetentionPattern.MatchString(v) {
+		return DefaultMetricsRetention
+	}
+	return v
+}
+
+// TempoRetention is QABAS_TRACES_RETENTION or the 168h default.
+func TempoRetention() string {
+	v := strings.TrimSpace(os.Getenv(EnvTracesRetention))
+	if !tempoRetentionPattern.MatchString(v) {
+		return DefaultTracesRetention
 	}
 	return v
 }
@@ -366,16 +447,25 @@ func parsePsJSON(raw string) ([]ServiceRow, bool) {
 			}
 			for _, a := range arr {
 				rows = append(rows, ServiceRow{Service: a.Service, Name: a.Name, State: a.State, Health: a.Health})
-				if a.Service == "loki" || a.Service == "grafana" || a.Service == "alloy" {
+				if isFullService(a.Service) {
 					full = true
 				}
 			}
 			return rows, full
 		}
 		rows = append(rows, ServiceRow{Service: row.Service, Name: row.Name, State: row.State, Health: row.Health})
-		if row.Service == "loki" || row.Service == "grafana" || row.Service == "alloy" {
+		if isFullService(row.Service) {
 			full = true
 		}
 	}
 	return rows, full
+}
+
+func isFullService(service string) bool {
+	switch service {
+	case "loki", "grafana", "alloy", "prometheus", "tempo":
+		return true
+	default:
+		return false
+	}
 }

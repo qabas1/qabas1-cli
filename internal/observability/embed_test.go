@@ -2,6 +2,7 @@ package observability
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -26,9 +27,16 @@ func TestMaterializeWritesComposeAndConfig(t *testing.T) {
 		filepath.Join(p.LogsUIDir(), "compose.full.yaml"),
 		filepath.Join(p.LogsUIDir(), "config", "alloy.alloy"),
 		filepath.Join(p.LogsUIDir(), "config", "loki-config.yaml"),
+		filepath.Join(p.LogsUIDir(), "config", "prometheus.yml"),
+		filepath.Join(p.LogsUIDir(), "config", "tempo.yaml"),
+		filepath.Join(p.LogsUIDir(), "config", "telemetry-smoke.sh"),
 		filepath.Join(p.LogsUIDir(), "config", "dozzle", "users.yml"),
 		filepath.Join(p.LogsUIDir(), "config", "grafana", "provisioning", "datasources", "loki.yaml"),
+		filepath.Join(p.LogsUIDir(), "config", "grafana", "provisioning", "datasources", "prometheus.yaml"),
+		filepath.Join(p.LogsUIDir(), "config", "grafana", "provisioning", "datasources", "tempo.yaml"),
 		filepath.Join(p.LogsUIDir(), "config", "grafana", "provisioning", "dashboards", "json", "qabasone-logs.json"),
+		filepath.Join(p.LogsUIDir(), "config", "grafana", "provisioning", "dashboards", "json", "qabas-infrastructure.json"),
+		filepath.Join(p.LogsUIDir(), "config", "grafana", "provisioning", "dashboards", "json", "qabas-telemetry-health.json"),
 	}
 	for _, f := range want {
 		if _, err := os.Stat(f); err != nil {
@@ -44,6 +52,50 @@ func TestMaterializeWritesComposeAndConfig(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "127.0.0.1") {
 		t.Fatal("dozzle must bind localhost only")
+	}
+}
+
+func TestGrafanaProvisioningDashboardsAreValidJSON(t *testing.T) {
+	files, err := assets.ReadDir("config/grafana/provisioning/dashboards/json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if file.IsDir() || filepath.Ext(file.Name()) != ".json" {
+			continue
+		}
+		raw, err := assets.ReadFile("config/grafana/provisioning/dashboards/json/" + file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var dashboard map[string]any
+		if err := json.Unmarshal(raw, &dashboard); err != nil {
+			t.Errorf("%s: %v", file.Name(), err)
+		}
+	}
+}
+
+func TestObservabilityYAMLConfigsAreValid(t *testing.T) {
+	files := []string{
+		"config/loki-config.yaml",
+		"config/prometheus.yml",
+		"config/tempo.yaml",
+		"config/grafana/provisioning/datasources/loki.yaml",
+		"config/grafana/provisioning/datasources/prometheus.yaml",
+		"config/grafana/provisioning/datasources/tempo.yaml",
+		"config/grafana/provisioning/dashboards/dashboards.yaml",
+	}
+	for _, name := range files {
+		t.Run(name, func(t *testing.T) {
+			raw, err := assets.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var config any
+			if err := yaml.Unmarshal(raw, &config); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -133,13 +185,14 @@ func TestComposePortConflictReturnsHint(t *testing.T) {
 
 func TestParsePsJSONDetectsFull(t *testing.T) {
 	raw := `{"Service":"dozzle","Name":"qabas1-dozzle","State":"running","Health":""}
-{"Service":"loki","Name":"qabas1-loki","State":"running","Health":""}
+{"Service":"prometheus","Name":"qabas1-prometheus","State":"running","Health":"healthy"}
+{"Service":"tempo","Name":"qabas1-tempo","State":"running","Health":"healthy"}
 `
 	rows, full := parsePsJSON(raw)
 	if !full {
 		t.Fatal("expected full=true when loki present")
 	}
-	if len(rows) != 2 {
+	if len(rows) != 3 {
 		t.Fatalf("rows=%d", len(rows))
 	}
 }
@@ -164,6 +217,21 @@ func TestLokiRetention(t *testing.T) {
 	}
 }
 
+func TestMetricsAndTraceRetention(t *testing.T) {
+	for in, want := range map[string]string{"": "15d", "30d": "30d", "1y": "1y", "0d": "15d", "forever": "15d"} {
+		t.Setenv(EnvMetricsRetention, in)
+		if got := PrometheusRetention(); got != want {
+			t.Errorf("PrometheusRetention(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{"": "168h", "336h": "336h", "30m": "30m", "7d": "168h", "0h": "168h"} {
+		t.Setenv(EnvTracesRetention, in)
+		if got := TempoRetention(); got != want {
+			t.Errorf("TempoRetention(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestAlloyRedactsBeforeLoki(t *testing.T) {
 	raw, err := assets.ReadFile("config/alloy.alloy")
 	if err != nil {
@@ -172,6 +240,28 @@ func TestAlloyRedactsBeforeLoki(t *testing.T) {
 	body := string(raw)
 	if !strings.Contains(body, "forward_to = [loki.process.redact.receiver]") {
 		t.Fatal("docker source must forward through the redact stage")
+	}
+	for _, route := range []string{
+		"otelcol.receiver.otlp",
+		"otelcol.exporter.loki",
+		"otelcol.exporter.prometheus",
+		"otelcol.exporter.otlp",
+		"logs    = [otelcol.processor.transform.logs_sanitize.input]",
+		`set(attributes["service.name"], resource.attributes["service.name"])`,
+		`set(attributes["deployment.environment.name"], resource.attributes["deployment.environment.name"])`,
+		`delete_key(attributes, "http.request.target")`,
+		`send_batch_max_size = 1000`,
+		`send_batch_max_size = 512`,
+	} {
+		if !strings.Contains(body, route) {
+			t.Errorf("Alloy config missing OTLP route %q", route)
+		}
+		if strings.Contains(body, "resource_to_telemetry_conversion = true") {
+			t.Fatal("OTLP resource attributes must not be copied wholesale into metric labels")
+		}
+		if strings.Contains(body, `error_mode = "ignore"`) {
+			t.Fatal("sanitizer failures must not allow unredacted telemetry through")
+		}
 	}
 	exprs := regexp.MustCompile("expression = `([^`]+)`").FindAllStringSubmatch(body, -1)
 	if len(exprs) < 4 {
@@ -192,6 +282,60 @@ func TestAlloyRedactsBeforeLoki(t *testing.T) {
 		if strings.Contains(line, leak) {
 			t.Fatalf("leaked %q: %s", leak, line)
 		}
+	}
+}
+
+func TestVerifyUsesSyntheticProfileOnlyAfterHealthyFullStack(t *testing.T) {
+	dir := t.TempDir()
+	p := paths.Paths{StateDir: dir}
+	if err := Materialize(p); err != nil {
+		t.Fatal(err)
+	}
+	var smokeArgs []string
+	rt := compose.NewRuntime()
+	rt.LookPath = func(string) (string, error) { return "docker", nil }
+	rt.Run = func(_ string, args []string, _ []string, stdout, _ *bytes.Buffer) error {
+		if strings.Contains(strings.Join(args, " "), "ps --format json") {
+			_, _ = stdout.WriteString(`{"Service":"alloy","State":"running","Health":"healthy"}
+{"Service":"loki","State":"running","Health":"healthy"}
+{"Service":"prometheus","State":"running","Health":"healthy"}
+{"Service":"tempo","State":"running","Health":"healthy"}
+{"Service":"grafana","State":"running","Health":"healthy"}
+`)
+			return nil
+		}
+		smokeArgs = append([]string(nil), args...)
+		return nil
+	}
+	r := &Runtime{Compose: rt}
+	if err := r.Verify(p); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(smokeArgs, " ")
+	for _, part := range []string{"--profile smoke", "run --rm --no-deps telemetry-smoke"} {
+		if !strings.Contains(joined, part) {
+			t.Errorf("smoke command %q missing %q", joined, part)
+		}
+	}
+}
+
+func TestServiceHealthyRequiresReportedHealthyState(t *testing.T) {
+	tests := []struct {
+		name string
+		row  ServiceRow
+		want bool
+	}{
+		{name: "healthy", row: ServiceRow{Service: "tempo", State: "running", Health: "healthy"}, want: true},
+		{name: "unhealthy", row: ServiceRow{Service: "tempo", State: "running", Health: "unhealthy"}},
+		{name: "missing health check", row: ServiceRow{Service: "tempo", State: "running"}},
+		{name: "stopped", row: ServiceRow{Service: "tempo", State: "exited", Health: "healthy"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := serviceHealthy([]ServiceRow{tt.row}, "tempo"); got != tt.want {
+				t.Fatalf("serviceHealthy() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -277,6 +421,48 @@ func TestAlloyConstantsMatchCompose(t *testing.T) {
 	if !found {
 		t.Fatalf("alloy volumes %v do not mount %s", a.Volumes, AlloyVolume)
 	}
+}
+
+func TestFullComposeIncludesPrivateOTLPStorageAndSmokeProfile(t *testing.T) {
+	raw, err := assets.ReadFile("compose.full.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Services map[string]struct {
+			Ports    []string `yaml:"ports"`
+			Networks []string `yaml:"networks"`
+			Profiles []string `yaml:"profiles"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"prometheus", "tempo"} {
+		if _, ok := doc.Services[name]; !ok {
+			t.Fatalf("full compose missing %s", name)
+		}
+		if len(doc.Services[name].Ports) != 0 {
+			t.Fatalf("%s publishes a host port: %v", name, doc.Services[name].Ports)
+		}
+	}
+	alloy := doc.Services["alloy"]
+	if len(alloy.Ports) != 0 {
+		t.Fatalf("Alloy publishes a host port: %+v", alloy.Ports)
+	}
+	smoke := doc.Services["telemetry-smoke"]
+	if !contains(smoke.Profiles, "smoke") || len(smoke.Ports) != 0 {
+		t.Fatalf("synthetic verifier must be opt-in and private: %+v", smoke)
+	}
+}
+
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func fakeDocker(volumeExists bool, chownErr error) (*Runtime, *[][]string) {

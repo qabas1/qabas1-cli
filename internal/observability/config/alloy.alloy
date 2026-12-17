@@ -44,25 +44,21 @@ loki.source.docker "qabasone" {
 loki.process "redact" {
   forward_to = [loki.write.local.receiver]
 
-  // KEY=value / "key": "value" for secret-looking keys.
   stage.replace {
-    expression = `(?i)(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|pepper)["']?\s*[=:]\s*["']?([^\s"',&;]+)`
+    expression = `(?i)(?:password|passwd|secret|token|api[_-]?key|private[_-]?key)["']?\s*[=:]\s*["']?([^\s"',&;]+)`
     replace    = "***"
   }
 
-  // Credentials inside URIs (scheme://user:pass@host).
   stage.replace {
     expression = `://[^:/\s@]+:([^@/\s]+)@`
     replace    = "***"
   }
 
-  // Authorization headers.
   stage.replace {
     expression = `(?i)\b(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})`
     replace    = "***"
   }
 
-  // JWTs and GitHub tokens anywhere in the line.
   stage.replace {
     expression = `(eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})`
     replace    = "***"
@@ -77,5 +73,183 @@ loki.process "redact" {
 loki.write "local" {
   endpoint {
     url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+prometheus.exporter.unix "host" {
+  procfs_path = "/host/proc"
+  sysfs_path  = "/host/sys"
+  rootfs_path = "/host/root"
+  set_collectors = [
+    "cpu",
+    "diskstats",
+    "filesystem",
+    "loadavg",
+    "meminfo",
+    "netdev",
+    "stat",
+    "time",
+    "uname",
+    "vmstat",
+  ]
+}
+
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+  }
+}
+
+prometheus.scrape "host" {
+  targets         = prometheus.exporter.unix.host.targets
+  scrape_interval = "30s"
+  forward_to      = [prometheus.remote_write.local.receiver]
+}
+
+prometheus.scrape "alloy" {
+  targets = [{
+    "__address__" = "127.0.0.1:12345",
+  }]
+  scrape_interval = "30s"
+  forward_to      = [prometheus.remote_write.local.receiver]
+}
+
+otelcol.receiver.otlp "qabasone" {
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  output {
+    metrics = [otelcol.processor.transform.metrics_sanitize.input]
+    traces  = [otelcol.processor.transform.traces_sanitize.input]
+    logs    = [otelcol.processor.transform.logs_sanitize.input]
+  }
+}
+
+otelcol.processor.transform "logs_sanitize" {
+  error_mode = "propagate"
+
+  log_statements {
+    context = "resource"
+    statements = [
+      `delete_matching_keys(attributes, "(?i).*(authorization|cookie|password|token|secret|api[_-]?key|email|user[._-]?id|party[._-]?id|tenant[._-]?id|session[._-]?id|request[._-]?id).*")`,
+      `set(attributes["loki.resource.labels"], "service.name,service.namespace,deployment.environment.name")`,
+    ]
+  }
+
+  log_statements {
+    context = "log"
+    statements = [
+      `delete_matching_keys(attributes, "(?i).*(authorization|cookie|password|token|secret|api[_-]?key|email|user[._-]?id|party[._-]?id|tenant[._-]?id|session[._-]?id|request[._-]?id).*")`,
+    ]
+  }
+
+  output {
+    logs = [otelcol.exporter.loki.otel.input]
+  }
+}
+
+otelcol.exporter.loki "otel" {
+  forward_to = [loki.process.redact.receiver]
+}
+
+otelcol.processor.transform "metrics_sanitize" {
+  error_mode = "propagate"
+
+  metric_statements {
+    context = "datapoint"
+    statements = [
+      `delete_matching_keys(attributes, "(?i).*(authorization|cookie|password|token|secret|api[_-]?key|email|user[._-]?id|party[._-]?id|tenant[._-]?id|session[._-]?id|request[._-]?id|trace[._-]?id|span[._-]?id).*")`,
+      `set(attributes["service.name"], resource.attributes["service.name"]) where resource.attributes["service.name"] != nil`,
+      `set(attributes["service.namespace"], resource.attributes["service.namespace"]) where resource.attributes["service.namespace"] != nil`,
+      `set(attributes["deployment.environment.name"], resource.attributes["deployment.environment.name"]) where resource.attributes["deployment.environment.name"] != nil`,
+      `set(attributes["deployment.version"], resource.attributes["deployment.version"]) where resource.attributes["deployment.version"] != nil`,
+    ]
+  }
+
+  metric_statements {
+    context = "resource"
+    statements = [
+      `delete_matching_keys(attributes, "(?i).*(authorization|cookie|password|token|secret|api[_-]?key|email|user[._-]?id|party[._-]?id|tenant[._-]?id|session[._-]?id|request[._-]?id|trace[._-]?id|span[._-]?id).*")`,
+      `delete_key(attributes, "service.instance.id")`,
+      `delete_key(attributes, "host.id")`,
+      `delete_key(attributes, "container.id")`,
+      `delete_key(attributes, "process.pid")`,
+    ]
+  }
+
+  output {
+    metrics = [otelcol.processor.batch.metrics.input]
+  }
+}
+
+otelcol.processor.batch "metrics" {
+  send_batch_size     = 1000
+  send_batch_max_size = 1000
+  timeout             = "5s"
+
+  output {
+    metrics = [otelcol.exporter.prometheus.metrics.input]
+  }
+}
+
+otelcol.exporter.prometheus "metrics" {
+  forward_to             = [prometheus.remote_write.local.receiver]
+  include_scope_labels   = false
+  include_target_info    = false
+}
+
+otelcol.processor.transform "traces_sanitize" {
+  error_mode = "propagate"
+
+  trace_statements {
+    context = "resource"
+    statements = [
+      `delete_matching_keys(attributes, "(?i).*(authorization|cookie|password|token|secret|api[_-]?key|email|user[._-]?id|party[._-]?id|tenant[._-]?id|session[._-]?id|request[._-]?id).*")`,
+    ]
+  }
+
+  trace_statements {
+    context = "span"
+    statements = [
+      `delete_matching_keys(attributes, "(?i).*(authorization|cookie|password|token|secret|api[_-]?key|email|user[._-]?id|party[._-]?id|tenant[._-]?id|session[._-]?id|request[._-]?id).*")`,
+      `delete_key(attributes, "http.request.body")`,
+      `delete_key(attributes, "db.statement")`,
+      `delete_key(attributes, "db.query.text")`,
+      `delete_key(attributes, "url.full")`,
+      `delete_key(attributes, "url.query")`,
+      `delete_key(attributes, "http.url")`,
+      `delete_key(attributes, "http.target")`,
+      `delete_key(attributes, "http.request.target")`,
+      `delete_key(attributes, "exception.message")`,
+      `delete_key(attributes, "exception.stacktrace")`,
+    ]
+  }
+
+  output {
+    traces = [otelcol.processor.batch.traces.input]
+  }
+}
+
+otelcol.processor.batch "traces" {
+  send_batch_size     = 512
+  send_batch_max_size = 512
+  timeout             = "5s"
+
+  output {
+    traces = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "tempo:4317"
+    tls {
+      insecure = true
+    }
   }
 }

@@ -339,24 +339,33 @@ replica must be configured separately.
 
 Realtime log viewing runs as a **separate** Compose project (`qabas1-logs`) so
 it never interferes with `qabas up` / `down`. Default is Dozzle only (fast).
-`--full` adds Loki + Grafana Alloy + Grafana for searchable history. Binds to
+`--full` adds the complete observability stack: existing Loki/Grafana Alloy/
+Grafana plus Prometheus for metrics and Tempo for traces. Binds to
 `127.0.0.1` only. Auth is on by default; generated passwords are stored in
 `/etc/qabasone/logs-ui.credentials` (mode `0600`). Loki stays on the internal
-network (not published on the host). Full-stack services include Docker
-healthchecks; `up --full` waits until they are healthy.
+network (not published on the host). Prometheus and Tempo storage and all OTLP
+ingestion ports are also private; Alloy accepts app telemetry only over the
+internal `qabas1-telemetry-ingest` network. The CLI connects current product
+containers to this network after deploy without making telemetry a deployment
+dependency. Full-stack services include Docker healthchecks; `up --full` waits
+until they are healthy.
 
 The logs UI is isolated from the product stack: Dozzle and Alloy reach Docker
 only through a read-only socket proxy (`docker-socket-proxy`, no exec, image,
 volume or POST access) on an internal network, every container drops all
 capabilities, runs with a read-only root filesystem and memory/pids limits,
 and its own logs rotate (20 MiB x 3). Alloy masks passwords, URI credentials,
-bearer/basic tokens, JWTs and GitHub tokens before lines reach Loki. Loki keeps
-7 days by default (`QABAS_LOGS_RETENTION=14d`, units `h`/`d`/`w`); override the
-proxy image with `QABAS_SOCKET_PROXY_IMAGE`.
+bearer/basic tokens, JWTs and GitHub tokens before lines reach Loki; OTLP trace
+attributes are also scrubbed before export. Retention defaults are Loki 7d,
+Prometheus 15d, and Tempo 168h; configure `QABAS_LOGS_RETENTION`,
+`QABAS_METRICS_RETENTION`, and `QABAS_TRACES_RETENTION`. CPU and memory limits
+for Alloy, Prometheus, and Tempo can be set with `QABAS_*_CPU_LIMIT` and
+`QABAS_*_MEMORY_LIMIT` variables.
 
 ```bash
 qabas logs ui up              # Dozzle at http://127.0.0.1:9999 (login required)
-qabas logs ui up --full       # + Grafana at http://127.0.0.1:3001
+qabas logs ui up --full       # + Grafana, metrics, and traces at :3001
+qabas logs ui verify          # end-to-end synthetic OTLP metrics/traces check
 qabas logs ui status
 qabas logs ui open
 qabas logs ui down
@@ -368,6 +377,14 @@ Override Dozzle port with `--port` or `QABAS_LOGS_UI_PORT`. Use `--all` to show
 every local Docker container instead of only project `qabasone`. Override
 passwords with `QABAS_DOZZLE_PASSWORD` / `QABAS_GRAFANA_PASSWORD` before first
 `up` (or after `down --wipe`).
+
+The full stack provisions **Qabas Infrastructure** (host CPU, memory, root
+filesystem, network, and telemetry target health) and **Qabas Telemetry Health**
+dashboards. `qabas logs ui verify` emits only synthetic data marked
+`service.name=qabas.synthetic` and `deployment.environment.name=synthetic`;
+it is retained under the normal policies and is not production telemetry.
+Application integration conventions and required downstream changes are in
+[`docs/observability-contract.md`](docs/observability-contract.md).
 
 `qabas uninstall` only uninstalls the CLI package (`apt remove qabas` on
 Debian/Ubuntu). It does not stop or delete the QabasOne system.

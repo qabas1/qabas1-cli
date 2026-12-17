@@ -10,3 +10,9 @@ datasources:
     editable: false
     jsonData:
       maxLines: 1000
+      derivedFields:
+        - datasourceUid: tempo
+          matcherRegex: '"trace_id"\s*:\s*"([a-fA-F0-9]{32})"'
+          name: TraceID
+          url: "${__value.raw}"
+          urlDisplayLabel: View trace

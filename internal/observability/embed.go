@@ -19,18 +19,23 @@ const (
 	EnvLokiPort     = "QABAS_LOKI_PORT"
 	EnvDozzleFilter = "DOZZLE_FILTER"
 	// EnvLogsRetention bounds how long Loki keeps searchable logs.
-	EnvLogsRetention = "QABAS_LOGS_RETENTION"
+	EnvLogsRetention    = "QABAS_LOGS_RETENTION"
+	EnvMetricsRetention = "QABAS_METRICS_RETENTION"
+	EnvTracesRetention  = "QABAS_TRACES_RETENTION"
 
-	DefaultLogsRetention = "7d"
+	DefaultLogsRetention    = "7d"
+	DefaultMetricsRetention = "15d"
+	DefaultTracesRetention  = "168h"
 	// LokiVolume is the compose volume holding Loki chunks.
-	LokiVolume = ProjectName + "_loki_data"
+	LokiVolume       = ProjectName + "_loki_data"
+	PrometheusVolume = ProjectName + "_prometheus_data"
+	TempoVolume      = ProjectName + "_tempo_data"
 	// AlloyVolume holds Alloy's positions; volumes created before Alloy ran as
 	// AlloyUID are root-owned and must be re-owned before it starts.
 	AlloyVolume = ProjectName + "_alloy_data"
 	// AlloyImage and AlloyUID must match the alloy service in compose.full.yaml.
-	AlloyImage = "ghcr.io/qabas1/vendor/grafana/alloy:v1.7.5"
-	AlloyUID   = "473:473"
-
+	AlloyImage         = "ghcr.io/qabas1/vendor/grafana/alloy:v1.7.5"
+	AlloyUID           = "473:473"
 	DefaultLogsUIPort  = "9999"
 	DefaultGrafanaPort = "3001"
 	DefaultLokiPort    = "3100"

@@ -119,6 +119,10 @@ func autopilotDeps(ctx context.Context, e *env) autopilot.Deps {
 		return string(out), err
 	}
 	d.Tasks = append(d.Tasks, autopilot.Task{Name: "loki-volume", Run: func() (string, uint64, error) { return lokiVolumeTask(d.Docker) }})
+	d.Tasks = append(d.Tasks,
+		autopilot.Task{Name: "prometheus-volume", Run: func() (string, uint64, error) { return prometheusVolumeTask(d.Docker) }},
+		autopilot.Task{Name: "tempo-volume", Run: func() (string, uint64, error) { return tempoVolumeTask(d.Docker) }},
+	)
 	if !st.Installed() {
 		return d
 	}
