@@ -73,20 +73,11 @@ sudo apt remove qabas
 # or: sudo dpkg -r qabas
 ```
 
-### Windows (CLI only)
-
-Download `install.ps1` from https://install.qabas.one/install.ps1, then run:
-
-```powershell
-.\install.ps1 -CliOnly -SkipSignatureCheck
-```
-
-The Windows MSI and EXE release packages are currently unsigned, so the
-installer requires `-SkipSignatureCheck`. Product deployment still requires
-Linux; the Windows installer installs the CLI only.
+### Windows CLI (temporarily paused)
 
 Packages are attached to future [GitHub Releases](https://github.com/qabas1/qabas1-cli/releases)
-(`.deb`, raw Linux binaries, and Windows MSI and EXE packages).
+(`.deb` and raw Linux binaries). Windows CI and release packaging are temporarily
+disabled; Windows assets will not be included in new releases.
 
 ### Private GitHub repos + GHCR (one-time auth)
 
