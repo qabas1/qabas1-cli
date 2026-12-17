@@ -350,7 +350,7 @@ func TestRenderWGMesh(t *testing.T) {
 	}
 }
 
-func TestWriteHBAUsesPostgresContainerGateway(t *testing.T) {
+func TestWriteHBAUsesPostgresContainerGatewayWithTransientRestart(t *testing.T) {
 	fx := newFixture(t, preflightOK)
 	w := &hookExec{Fake: fx.writer}
 	queryCount := 0
@@ -365,6 +365,12 @@ func TestWriteHBAUsesPostgresContainerGateway(t *testing.T) {
 		case strings.Contains(script, "docker exec -i qabas1-postgres"):
 			queryCount++
 			if queryCount == 1 {
+				return nodeexec.Result{
+					ExitCode: 1,
+					Stderr:   "Error response from daemon: Container c390c3ffe04ba60aa485c307ee0382f0b346b60ad7e8894b90cf03b7465ee9e8 is restarting, wait until the container is running",
+				}, true
+			}
+			if queryCount == 2 {
 				return nodeexec.Result{Stdout: "t"}, true
 			}
 			return nodeexec.Result{Stdout: "1"}, true
@@ -381,8 +387,8 @@ func TestWriteHBAUsesPostgresContainerGateway(t *testing.T) {
 	if err := fx.eng.WriteHBA(context.Background(), "hq"); err != nil {
 		t.Fatal(err)
 	}
-	if queryCount != 2 {
-		t.Fatalf("pg_hba reload and verification queries = %d, want 2", queryCount)
+	if queryCount != 3 {
+		t.Fatalf("pg_hba retry, reload and verification queries = %d, want 3", queryCount)
 	}
 	for _, body := range fx.writer.Files {
 		if strings.Contains(body, "hostssl replication  qabas_replica") &&

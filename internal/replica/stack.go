@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/qabas1/qabas1-cli/internal/cluster"
 	"github.com/qabas1/qabas1-cli/internal/nodeexec"
@@ -341,7 +342,7 @@ func (e *Engine) WriteHBA(ctx context.Context, name string) error {
 	}
 	running, _ := run(ctx, x, "docker inspect --format '{{.State.Running}}' "+nodeexec.Quote(pgctl.Container)+" 2>/dev/null || true")
 	if strings.TrimSpace(running) == "true" {
-		if _, err := pgctl.Query(ctx, x, "SELECT pg_reload_conf();"); err != nil {
+		if _, err := queryPostgresWithRestartRetry(ctx, x, "SELECT pg_reload_conf();"); err != nil {
 			return fmt.Errorf("reload pg_hba on %s: %w", name, err)
 		}
 		for _, gateway := range gateways {
@@ -351,7 +352,7 @@ WHERE type = 'hostssl'
   AND user_name @> ARRAY[%s]::text[]
   AND address = %s
   AND error IS NULL;`, pgctl.Literal(pgctl.ReplicationRole), pgctl.Literal(gateway))
-			rows, err := pgctl.Query(ctx, x, sql)
+			rows, err := queryPostgresWithRestartRetry(ctx, x, sql)
 			if err != nil {
 				return fmt.Errorf("verify pg_hba Docker gateway %s on %s: %w", gateway, name, err)
 			}
@@ -361,6 +362,28 @@ WHERE type = 'hostssl'
 		}
 	}
 	return nil
+}
+
+func queryPostgresWithRestartRetry(ctx context.Context, x nodeexec.Executor, sql string) ([][]string, error) {
+	for attempt := 0; ; attempt++ {
+		rows, err := pgctl.Query(ctx, x, sql)
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "is restarting") || attempt >= 2 {
+			return rows, err
+		}
+
+		timer := time.NewTimer(time.Duration(attempt+1) * 500 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 // Compose runs docker compose on a node with its role's overlays.
