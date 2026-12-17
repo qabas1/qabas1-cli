@@ -72,6 +72,42 @@ server { server_name dash.example.com; include /etc/nginx/includes/qabas1-mainte
 	}
 }
 
+func TestScopedMaintenanceMissingIncludeIsDistinguished(t *testing.T) {
+	root := t.TempDir()
+	confDir := filepath.Join(root, "conf.d")
+	if err := os.MkdirAll(confDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(confDir, "dash.conf")
+	if err := os.WriteFile(conf, []byte("server { server_name dash.qabas.one; }"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QABAS_EDGE_NGINX_DIR", root)
+
+	err := scopedMaintenanceReady(config.Config{Domains: config.Domains{Dash: "dash.qabas.one"}}, "dash")
+	if !errors.Is(err, errScopedMaintenanceIncludeMissing) {
+		t.Fatalf("expected missing-include error, got %v", err)
+	}
+}
+
+func TestScopedRestartDoesNotEnableMaintenance(t *testing.T) {
+	st := state.State{CurrentRelease: "1.0.0"}
+	e := &env{}
+	eng := &deploy.Engine{State: st}
+	plan := &deploy.Plan{Service: "dash", SwitchStrategy: switchStrategyScopedRestart}
+	ran := false
+	err := runDeployWithMaintenance(e, eng, deploy.Options{Action: deploy.ActionDeploy}, plan, func() error {
+		ran = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ran {
+		t.Fatal("expected scoped deploy to run")
+	}
+}
+
 func TestLayoutFromRoot(t *testing.T) {
 	layout := layoutFromRoot("/srv/edge/nginx", "edge-nginx")
 	if layout.HTMLDir != filepath.Join("/srv/edge/nginx", "html") {

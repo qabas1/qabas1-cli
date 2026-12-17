@@ -112,6 +112,19 @@ func TestUpgradeCheckPlan(t *testing.T) {
 	}
 }
 
+func TestFormatPlanShowsScopedRestartWarning(t *testing.T) {
+	plan := &deploy.Plan{
+		Service:        "dash",
+		SwitchStrategy: "scoped-restart",
+		Warning:        "scoped maintenance is not configured for dash",
+	}
+	text := deploy.FormatPlan(plan)
+	if !strings.Contains(text, "Switch: scoped-restart") ||
+		!strings.Contains(text, "Warning: scoped maintenance is not configured for dash") {
+		t.Fatalf("plan text missing scoped restart warning:\n%s", text)
+	}
+}
+
 func TestDowngradeBlocked(t *testing.T) {
 	e := engine(t, "2.8.0", "2.7.0")
 	plan, err := e.BuildPlan(deploy.Options{Action: deploy.ActionDowngrade, Spec: "2.7.0"})

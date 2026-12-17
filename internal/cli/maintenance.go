@@ -30,6 +30,8 @@ const (
 	maintenanceIncludesGlob   = "include /etc/nginx/includes/*.conf"
 )
 
+var errScopedMaintenanceIncludeMissing = errors.New("scoped maintenance include is missing")
+
 // Injected for tests.
 var (
 	edgeDockerLookPath    = exec.LookPath
@@ -449,9 +451,6 @@ func scopedMaintenanceReady(cfg config.Config, service string) error {
 	if err != nil {
 		return err
 	}
-	if err := verifyMaintenanceInclude(layout); err != nil {
-		return err
-	}
 	if err := verifyScopedMaintenanceInclude(layout, host); err != nil {
 		return err
 	}
@@ -475,7 +474,8 @@ func verifyScopedMaintenanceInclude(layout edgeLayout, host string) error {
 		for _, block := range edgeServerBlocks(string(body), host) {
 			found = true
 			if !confHasMaintenanceInclude(block) {
-				return exitcode.New(exitcode.InvalidInput, "edge server block for %s lacks the maintenance include", host)
+				return fmt.Errorf("%w for %s; add `%s;` to that server block",
+					errScopedMaintenanceIncludeMissing, host, maintenanceIncludeLine)
 			}
 		}
 	}

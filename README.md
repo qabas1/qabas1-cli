@@ -415,11 +415,14 @@ candidate, routes that host to it, recreates the canonical container, and
 routes back. Other hosts remain available. If the gateway path is unavailable,
 the CLI uses maintenance only on the target host. The edge must mount its HTML
 and includes directories and include the snippet in that host's server block.
-If the CLI cannot find this layout or reload edge Nginx, scoped deployment
-stops before recreating the service container. After a failed fallback deploy,
-remove the scoped page after recovery with `qabas maintenance off --service
-app` (substitute `dash` or `siraj`). A failed gateway handoff leaves the
-healthy candidate serving and prints its container name for recovery.
+If the target server block exists but lacks the maintenance include, the CLI
+continues with a target-only restart and warns that the target may be briefly
+unavailable; other services are not restarted. If the CLI cannot find the edge
+layout or reload edge Nginx, scoped deployment stops before recreating the
+service container. After a failed fallback deploy, remove the scoped page after
+recovery with `qabas maintenance off --service app` (substitute `dash` or
+`siraj`). A failed gateway handoff leaves the healthy candidate serving and
+prints its container name for recovery.
 Cluster replicas receive a service-only Compose update after the writer
 commits; their target host can have a short interruption during that update.
 

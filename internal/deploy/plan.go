@@ -583,6 +583,9 @@ func FormatPlan(plan *Plan) string {
 		if plan.SwitchStrategy != "" {
 			fmt.Fprintf(&b, "Switch: %s\n", plan.SwitchStrategy)
 		}
+		if plan.Warning != "" {
+			fmt.Fprintf(&b, "Warning: %s\n", plan.Warning)
+		}
 	}
 	if plan.From == "" {
 		fmt.Fprintf(&b, "Install QabasOne %s (%s)\n", plan.To, plan.Channel)
