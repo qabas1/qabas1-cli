@@ -182,7 +182,9 @@ with a pipe, pass it to `sudo bash` (for example, `curl … | sudo VERSION=1.0.0
 
 Every push to the `dev` **branch** publishes a rolling GitHub prerelease tagged
 **`dev-rolling`** (not `dev`, so the branch and tag names do not collide).
-Assets are still named `qabas_dev_*`. Install with `VERSION=dev`:
+Assets are still named `qabas_dev_*`. Each build has a unique, increasing Debian
+package version so `dpkg` installs the refreshed package instead of treating it
+as the already-installed version. Install with `VERSION=dev`:
 
 ```bash
 export GITHUB_TOKEN="$(gh auth token)"

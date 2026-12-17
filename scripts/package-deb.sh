@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
 
 VERSION="${VERSION:-dev}"
-DEB_VERSION="${VERSION#v}"
+DEB_VERSION="${DEB_VERSION:-${VERSION#v}}"
 # Debian versions must start with a digit (CI uses pr-N / rolling "dev").
 if [[ ! "${DEB_VERSION}" =~ ^[0-9] ]]; then
   DEB_VERSION="0.0.0~${DEB_VERSION}"

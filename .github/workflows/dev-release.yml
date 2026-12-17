@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: dev-release
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   NFPM_VERSION: "2.41.3"
@@ -65,12 +65,17 @@ jobs:
         env:
           VERSION: dev
           COMMIT: ${{ github.sha }}
+          DEB_VERSION: 0.0.0~dev${{ github.run_number }}+${{ github.run_attempt }}
         run: bash scripts/dist.sh
 
       - name: Validate bootstrap installers
+        env:
+          DEB_VERSION: 0.0.0~dev${{ github.run_number }}+${{ github.run_attempt }}
         run: |
           bash -n install/install.sh
           test -f dist/qabas_dev_linux_amd64.deb
+          test "$(dpkg-deb -f dist/qabas_dev_linux_amd64.deb Version)" = "$DEB_VERSION"
+          dpkg --compare-versions "$DEB_VERSION" gt "0.0.0~dev"
 
       - name: Upload Linux dist
         uses: actions/upload-artifact@v4
@@ -120,6 +125,14 @@ jobs:
           \`\`\`
 
           EOF
+
+      - name: Verify dev branch is current
+        run: |
+          git fetch --no-tags origin refs/heads/dev
+          if [[ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]]; then
+            echo "::error::This build is stale; refusing to publish over the current dev release."
+            exit 1
+          fi
 
       - name: Point rolling tag at this build
         run: |
