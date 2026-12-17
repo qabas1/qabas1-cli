@@ -30,8 +30,6 @@ const (
 	maintenanceIncludesGlob   = "include /etc/nginx/includes/*.conf"
 )
 
-var errScopedMaintenanceIncludeMissing = errors.New("scoped maintenance include is missing")
-
 // Injected for tests.
 var (
 	edgeDockerLookPath    = exec.LookPath
@@ -474,8 +472,9 @@ func verifyScopedMaintenanceInclude(layout edgeLayout, host string) error {
 		for _, block := range edgeServerBlocks(string(body), host) {
 			found = true
 			if !confHasMaintenanceInclude(block) {
-				return fmt.Errorf("%w for %s; add `%s;` to that server block",
-					errScopedMaintenanceIncludeMissing, host, maintenanceIncludeLine)
+				return exitcode.NewHint(exitcode.InvalidInput,
+					fmt.Sprintf("add `%s;` inside the matching edge Nginx server block; see `qabas guide maintenance`", maintenanceIncludeLine),
+					"edge server block for %s lacks the maintenance include", host)
 			}
 		}
 	}
@@ -483,15 +482,15 @@ func verifyScopedMaintenanceInclude(layout edgeLayout, host string) error {
 		return nil
 	}
 	return exitcode.NewHint(exitcode.InvalidInput,
-		"add the Qabas maintenance include to the edge server block for "+host,
-		"edge configuration for %s does not include scoped maintenance", host)
+		fmt.Sprintf("in the edge Nginx config (not the inner gateway config), ensure `server_name` matches %s and add `%s;` inside that server block; see `qabas guide maintenance`", host, maintenanceIncludeLine),
+		"edge Nginx has no server block matching %s", host)
 }
 
 var serverBlockStart = regexp.MustCompile(`\bserver\s*\{`)
+var serverNameDirective = regexp.MustCompile(`(?m)(?:^|[{};])[\t ]*server_name[\t ]+([^;]+);`)
 
 func edgeServerBlocks(conf, host string) []string {
 	var out []string
-	serverName := regexp.MustCompile(`\bserver_name\s+[^;]*\b` + regexp.QuoteMeta(host) + `\b`)
 	for _, loc := range serverBlockStart.FindAllStringIndex(conf, -1) {
 		depth := 0
 		for i := loc[1] - 1; i < len(conf); i++ {
@@ -502,7 +501,7 @@ func edgeServerBlocks(conf, host string) []string {
 				depth--
 				if depth == 0 {
 					block := conf[loc[0] : i+1]
-					if serverName.MatchString(block) {
+					if edgeServerBlockMatchesHost(block, host) {
 						out = append(out, block)
 					}
 					i = len(conf)
@@ -511,6 +510,39 @@ func edgeServerBlocks(conf, host string) []string {
 		}
 	}
 	return out
+}
+
+func edgeServerBlockMatchesHost(block, host string) bool {
+	for _, directive := range serverNameDirective.FindAllStringSubmatch(block, -1) {
+		for _, name := range strings.Fields(directive[1]) {
+			if nginxServerNameMatches(name, host) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func nginxServerNameMatches(name, host string) bool {
+	name = strings.Trim(strings.ToLower(strings.TrimSpace(name)), `"'`)
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	name = strings.TrimSuffix(name, ".")
+	if name == host {
+		return true
+	}
+	if strings.HasPrefix(name, ".") {
+		domain := strings.TrimPrefix(name, ".")
+		return host == domain || nginxServerNameMatches("*."+domain, host)
+	}
+	if strings.HasPrefix(name, "*.") {
+		suffix := name[1:]
+		return len(host) > len(suffix) && strings.HasSuffix(host, suffix)
+	}
+	if strings.HasSuffix(name, ".*") {
+		prefix := strings.TrimSuffix(name, "*")
+		return len(host) > len(prefix) && strings.HasPrefix(host, prefix)
+	}
+	return false
 }
 
 func writeMaintenancePage(layout edgeLayout, html string) error {

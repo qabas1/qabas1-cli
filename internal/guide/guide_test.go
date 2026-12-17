@@ -166,6 +166,19 @@ func TestNoDetectUsesPlaceholders(t *testing.T) {
 	}
 }
 
+func TestMaintenanceGuideCoversWildcardEdgeConfig(t *testing.T) {
+	out := render(t, "maintenance", fixture(RoleSingle), Overrides{})
+	mustContain(t, out,
+		"*.qabas.one",
+		"matches `dash.qabas.one`",
+		"include /etc/nginx/includes/qabas1-maintenance.conf;",
+		"Do not put this include in",
+		"/etc/qabasone/gateway/nginx.conf",
+		"docker exec edge-nginx nginx -t",
+		"sudo qabas deploy dash --dev --dry-run",
+	)
+}
+
 func TestDRUsesClusterNames(t *testing.T) {
 	mustContain(t, render(t, "dr", fixture(RoleWriter), Overrides{}),
 		"sudo qabas dr switchover dr1", "sudo qabas dr failback hq", "sudo qabas dr rejoin hq")

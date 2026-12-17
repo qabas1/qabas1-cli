@@ -75,6 +75,17 @@ func buildMaintenance(f Facts, _ Vars) Doc {
 				Notes:    []string{"Override with QABAS_LIMIT_<SERVICE>=2g, or QABAS_LIMITS=off."}},
 		}},
 		{Title: "Maintenance mode", Where: writerWhere(f), Steps: []Step{maint}},
+		{Title: "Edge Nginx for scoped deploys", Where: WhereHere, Intro: []string{
+			"Scoped deploys use gateway handoff when the outer edge Nginx routes the requested host to the Qabas gateway. Otherwise they require a target-only maintenance include.",
+		}, Steps: []Step{{
+			Text: "In the outer edge Nginx config (for example 20-qabas.one.conf), make sure the matching server block routes to the gateway and includes the maintenance snippet. Exact names and matching wildcards work; `*.qabas.one` matches `dash.qabas.one`. Do not put this include in `/etc/qabasone/gateway/nginx.conf`.",
+			Commands: []string{
+				"docker exec edge-nginx nginx -t",
+				"docker exec edge-nginx nginx -s reload",
+				"sudo qabas deploy dash --dev --dry-run",
+			},
+			Notes: []string{"Add `include /etc/nginx/includes/qabas1-maintenance.conf;` inside the matching outer edge `server {}` block. The CLI never edits operator-owned Nginx config. Use `QABAS_EDGE_NGINX_CONTAINER` if the edge container is not named `edge-nginx`."},
+		}}},
 		{Title: "Services", Where: WhereHere, Steps: []Step{
 			{Text: "Start, stop or restart the stack or one service (compose project qabasone).",
 				Commands: []string{"sudo qabas restart api", "sudo qabas stop app", "sudo qabas start app", "sudo qabas up", "sudo qabas down"}},
@@ -104,6 +115,7 @@ func buildMaintenance(f Facts, _ Vars) Doc {
 		{Problem: "backup-schedule warning in doctor", Fix: "See `qabas guide schedule`.", Commands: []string{"qabas backup schedule status"}},
 		{Problem: "API is read-only on the writer", Fix: "The writer lost its lease (fenced) or maintenance is on.", Commands: []string{"qabas maintenance status", "sudo qabas dr lease show"}},
 		{Problem: "failed Prisma migration blocks deploy", Fix: "Inspect the migration error in the deploy output, fix the data, then resolve it.", Commands: []string{"sudo qabas db migrate --resolve-rolled-back <migration_name>", "sudo qabas db migrate"}},
+		{Problem: "scoped deploy cannot find the edge server block or maintenance include", Fix: "See `qabas guide maintenance`. The target host must match an exact or wildcard `server_name` in the outer edge config, and scoped maintenance needs the include inside that block.", Commands: []string{"qabas guide maintenance", "sudo qabas deploy dash --dev --dry-run"}},
 		{Problem: "disk full", Fix: "Run autopilot now (Docker cache, WAL, scheduled-backup retention), then prune old backups (preview first) and check WAL retention on replicas / PITR.", Commands: []string{"qabas sysinfo", "sudo qabas autopilot run", "qabas backup delete --except-name '^scheduled$' --dry-run", "sudo qabas backup pitr status"}},
 		{Problem: "autopilot warning in doctor", Fix: "The detail names the failed task; inspect the last run and re-run it.", Commands: []string{"qabas autopilot status", "sudo qabas autopilot run"}},
 		{Problem: "secret-perms or secret-age warning in doctor", Fix: "Autopilot re-tightens modes; rotate old secrets on the writer.", Commands: []string{"sudo qabas autopilot run", "qabas secrets status", "sudo qabas secrets rotate all"}},

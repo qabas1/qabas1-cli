@@ -44,7 +44,6 @@ type Plan struct {
 	Service        string            `json:"service,omitempty"`
 	Services       []string          `json:"services,omitempty"`
 	SwitchStrategy string            `json:"switchStrategy,omitempty"`
-	Warning        string            `json:"warning,omitempty"`
 	ImageSelector  string            `json:"imageSelector,omitempty"`
 	BackupRequired bool              `json:"backupRequired"`
 	LeavingDev     bool              `json:"leavingDev,omitempty"`

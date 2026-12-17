@@ -316,11 +316,9 @@ func runDeploy(f *flags, opt deploy.Options) error {
 			} else {
 				plan.SwitchStrategy = "scoped-maintenance"
 				if err := scopedMaintenanceReady(cfg, plan.Service); err != nil {
-					if errors.Is(err, errScopedMaintenanceIncludeMissing) {
-						plan.SwitchStrategy = switchStrategyScopedRestart
-						plan.Warning = fmt.Sprintf("scoped maintenance is not configured for %s; it may be briefly unavailable during restart, but other services are not restarted", plan.Service)
-					} else {
-						plan.Blocked = fmt.Sprintf("scoped deploy requires service-specific edge maintenance: %v", err)
+					plan.Blocked = fmt.Sprintf("scoped deploy requires service-specific edge maintenance: %v", err)
+					if hint := exitcode.HintOf(err); hint != "" {
+						plan.Blocked += "\nFix: " + hint
 					}
 				}
 			}
@@ -420,9 +418,6 @@ func runDeployWithMaintenance(e *env, eng *deploy.Engine, opt deploy.Options, pl
 		return run()
 	}
 	if plan.Service == "app" || plan.Service == "dash" || plan.Service == "siraj" {
-		if plan.SwitchStrategy == switchStrategyScopedRestart {
-			return run()
-		}
 		if gatewayCandidateRoute(e, plan.Service) {
 			return exitcode.NewHint(exitcode.InvalidInput,
 				"finish recovery of the previous candidate, then run `sudo qabas gateway apply` before redeploying",

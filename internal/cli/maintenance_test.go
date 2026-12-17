@@ -24,7 +24,7 @@ func TestScopedMaintenanceDoesNotSetGlobalFlag(t *testing.T) {
 	if err := os.MkdirAll(confDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(confDir, "app.conf"), []byte("server { server_name app.example.com; include /etc/nginx/includes/qabas1-maintenance.conf; }"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(confDir, "app.conf"), []byte("server { server_name *.example.com; include /etc/nginx/includes/qabas1-maintenance.conf; }"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	oldLook, oldReload, oldTest := edgeDockerLookPath, edgeReloadNginx, edgeTestNginx
@@ -72,7 +72,23 @@ server { server_name dash.example.com; include /etc/nginx/includes/qabas1-mainte
 	}
 }
 
-func TestScopedMaintenanceMissingIncludeIsDistinguished(t *testing.T) {
+func TestEdgeServerBlocksMatchNginxWildcardNames(t *testing.T) {
+	conf := `server {
+    server_name *.qabas.one;
+    include /etc/nginx/includes/qabas1-maintenance.conf;
+    location / { proxy_pass http://gateway:8080; }
+}`
+	blocks := edgeServerBlocks(conf, "dash.qabas.one")
+	if len(blocks) != 1 || !confHasMaintenanceInclude(blocks[0]) ||
+		!strings.Contains(blocks[0], "proxy_pass http://gateway:8080") {
+		t.Fatalf("wildcard server block not matched: %#v", blocks)
+	}
+	if got := edgeServerBlocks(conf, "qabas.one"); len(got) != 0 {
+		t.Fatalf("leading wildcard unexpectedly matched apex: %#v", got)
+	}
+}
+
+func TestScopedMaintenanceMissingIncludeShowsFix(t *testing.T) {
 	root := t.TempDir()
 	confDir := filepath.Join(root, "conf.d")
 	if err := os.MkdirAll(confDir, 0o755); err != nil {
@@ -85,26 +101,9 @@ func TestScopedMaintenanceMissingIncludeIsDistinguished(t *testing.T) {
 	t.Setenv("QABAS_EDGE_NGINX_DIR", root)
 
 	err := scopedMaintenanceReady(config.Config{Domains: config.Domains{Dash: "dash.qabas.one"}}, "dash")
-	if !errors.Is(err, errScopedMaintenanceIncludeMissing) {
-		t.Fatalf("expected missing-include error, got %v", err)
-	}
-}
-
-func TestScopedRestartDoesNotEnableMaintenance(t *testing.T) {
-	st := state.State{CurrentRelease: "1.0.0"}
-	e := &env{}
-	eng := &deploy.Engine{State: st}
-	plan := &deploy.Plan{Service: "dash", SwitchStrategy: switchStrategyScopedRestart}
-	ran := false
-	err := runDeployWithMaintenance(e, eng, deploy.Options{Action: deploy.ActionDeploy}, plan, func() error {
-		ran = true
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !ran {
-		t.Fatal("expected scoped deploy to run")
+	if got := exitcode.HintOf(err); !strings.Contains(got, maintenanceIncludeLine+";") ||
+		!strings.Contains(got, "qabas guide maintenance") {
+		t.Fatalf("expected actionable edge setup hint, got %q (error: %v)", got, err)
 	}
 }
 

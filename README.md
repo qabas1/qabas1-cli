@@ -392,6 +392,12 @@ repo):
 include /etc/nginx/includes/qabas1-maintenance.conf;
 ```
 
+The `server_name` may be an exact host or a matching Nginx wildcard, such as
+`*.qabas.one` for `dash.qabas.one`. Put the include in the outer edge Nginx
+server block that routes traffic to the gateway, not in
+`/etc/qabasone/gateway/nginx.conf`. `qabas` does not edit operator-owned edge
+configuration; see `qabas guide maintenance` for setup and validation steps.
+
 ```bash
 sudo qabas maintenance on --for 30m
 sudo qabas maintenance on --until "2026-08-30 18:00"
@@ -415,14 +421,14 @@ candidate, routes that host to it, recreates the canonical container, and
 routes back. Other hosts remain available. If the gateway path is unavailable,
 the CLI uses maintenance only on the target host. The edge must mount its HTML
 and includes directories and include the snippet in that host's server block.
-If the target server block exists but lacks the maintenance include, the CLI
-continues with a target-only restart and warns that the target may be briefly
-unavailable; other services are not restarted. If the CLI cannot find the edge
-layout or reload edge Nginx, scoped deployment stops before recreating the
-service container. After a failed fallback deploy, remove the scoped page after
-recovery with `qabas maintenance off --service app` (substitute `dash` or
-`siraj`). A failed gateway handoff leaves the healthy candidate serving and
-prints its container name for recovery.
+If the gateway handoff is unavailable and the target server block lacks the
+maintenance include, scoped deployment stops before recreating the service
+container and prints the exact Nginx change required. Run
+`qabas guide maintenance` for the edge configuration and validation steps. A
+failed fallback deploy leaves the scoped page enabled until recovery; remove it with
+`qabas maintenance off --service app` (substitute `dash` or `siraj`). A failed
+gateway handoff leaves the healthy candidate serving and prints its container
+name for recovery.
 Cluster replicas receive a service-only Compose update after the writer
 commits; their target host can have a short interruption during that update.
 

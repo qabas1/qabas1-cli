@@ -14,8 +14,6 @@ import (
 
 var gatewaySwitch = switchGatewayBackend
 
-const switchStrategyScopedRestart = "scoped-restart"
-
 // blueGreenReady only accepts the CLI-managed gateway and an edge config that
 // visibly sends the target host to it. Legacy direct-to-service edge routing
 // uses scoped maintenance instead.
