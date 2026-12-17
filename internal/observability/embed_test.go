@@ -98,6 +98,39 @@ func TestResolveURLs(t *testing.T) {
 	}
 }
 
+func TestRemoveLegacyDozzle(t *testing.T) {
+	r, calls := fakeDocker(false, nil)
+	r.removeLegacyDozzle()
+	if len(*calls) != 1 {
+		t.Fatalf("legacy cleanup calls = %d, want 1", len(*calls))
+	}
+	if got := strings.Join((*calls)[0], " "); got != "rm -f "+LegacyDozzleContainer {
+		t.Fatalf("legacy cleanup args = %q", got)
+	}
+}
+
+func TestComposePortConflictReturnsHint(t *testing.T) {
+	dir := t.TempDir()
+	p := paths.Paths{StateDir: dir}
+	if err := Materialize(p); err != nil {
+		t.Fatal(err)
+	}
+	rt := compose.NewRuntime()
+	rt.LookPath = func(string) (string, error) { return "docker", nil }
+	rt.Run = func(name string, args []string, env []string, stdout, stderr *bytes.Buffer) error {
+		if stderr != nil {
+			stderr.WriteString("Bind for 127.0.0.1:9999 failed: port is already allocated")
+		}
+		return errors.New("exit 1")
+	}
+	r := &Runtime{Compose: rt}
+	var stderr bytes.Buffer
+	err := r.runComposeOut(p, false, nil, []string{"up", "-d"}, nil, &stderr)
+	if err == nil || !strings.Contains(exitcode.HintOf(err), "--port") {
+		t.Fatalf("port conflict should include port hint: %v / %q", err, exitcode.HintOf(err))
+	}
+}
+
 func TestParsePsJSONDetectsFull(t *testing.T) {
 	raw := `{"Service":"dozzle","Name":"qabas1-dozzle","State":"running","Health":""}
 {"Service":"loki","Name":"qabas1-loki","State":"running","Health":""}

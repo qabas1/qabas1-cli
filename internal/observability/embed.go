@@ -11,7 +11,8 @@ import (
 )
 
 const (
-	ProjectName = "qabas1-logs"
+	ProjectName           = "qabas1-logs"
+	LegacyDozzleContainer = "qabasone-dozzle"
 
 	EnvLogsUIPort   = "QABAS_LOGS_UI_PORT"
 	EnvGrafanaPort  = "QABAS_GRAFANA_PORT"

@@ -69,6 +69,7 @@ func (r *Runtime) Up(p paths.Paths, opt Options) (URLs, Credentials, error) {
 	if !rt.Available() {
 		return URLs{}, Credentials{}, exitcode.New(exitcode.InvalidInput, "docker is not installed")
 	}
+	r.removeLegacyDozzle()
 	if err := Materialize(p); err != nil {
 		return URLs{}, Credentials{}, err
 	}
@@ -97,6 +98,7 @@ func (r *Runtime) Down(p paths.Paths, wipe bool) error {
 	if !rt.Available() {
 		return exitcode.New(exitcode.InvalidInput, "docker is not installed")
 	}
+	r.removeLegacyDozzle()
 	// Materialize so -f paths exist even if never started on this host.
 	if err := Materialize(p); err != nil {
 		return err
@@ -289,6 +291,14 @@ func (r *Runtime) fixAlloyVolume(env []string) error {
 	return nil
 }
 
+// removeLegacyDozzle removes the pre-rename logs UI container that owned port
+// 9999 before logs UI moved to its separate qabas1-logs Compose project.
+// Missing and already-removed containers are intentionally ignored.
+func (r *Runtime) removeLegacyDozzle() {
+	rt := r.docker()
+	_ = rt.Run("docker", []string{"rm", "-f", LegacyDozzleContainer}, nil, nil, nil)
+}
+
 func (r *Runtime) composeArgs(p paths.Paths, full bool, extra ...string) []string {
 	args := []string{
 		"compose",
@@ -316,6 +326,12 @@ func (r *Runtime) runComposeOut(p paths.Paths, full bool, env []string, extra []
 		msg := err.Error()
 		if stderr != nil && stderr.Len() > 0 {
 			msg = strings.TrimSpace(stderr.String())
+		}
+		lower := strings.ToLower(msg)
+		if strings.Contains(lower, "port is already allocated") || strings.Contains(lower, "address already in use") {
+			return exitcode.NewHint(exitcode.Network,
+				"qabas logs ui up --port <available-port>",
+				"docker compose %s: %s", strings.Join(extra, " "), msg)
 		}
 		return exitcode.New(exitcode.Network, "docker compose %s: %s", strings.Join(extra, " "), msg)
 	}
