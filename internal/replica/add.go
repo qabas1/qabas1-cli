@@ -687,9 +687,12 @@ func apiContainerNames(ctx context.Context, x nodeexec.Executor, includeStopped 
 			containers = append(containers, name)
 			continue
 		}
-		suffix, ok := strings.CutPrefix(name, "qabas1-api-")
-		if ok && suffix != "" && strings.Trim(suffix, "0123456789") == "" {
-			containers = append(containers, name)
+		for _, prefix := range []string{"qabas1-api-", "qabasone-api-"} {
+			suffix, ok := strings.CutPrefix(name, prefix)
+			if ok && suffix != "" && strings.Trim(suffix, "0123456789") == "" {
+				containers = append(containers, name)
+				break
+			}
 		}
 	}
 	sort.Strings(containers)

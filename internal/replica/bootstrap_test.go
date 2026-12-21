@@ -368,6 +368,29 @@ func TestWaitHealthyReportsScaledAPIContainerFailure(t *testing.T) {
 	}
 }
 
+func TestWriterGuardFindsComposeNamedAPIContainers(t *testing.T) {
+	fx := newFixture(t, preflightOK)
+	w := &hookExec{Fake: fx.writer}
+	w.hook = func(script string) (nodeexec.Result, bool) {
+		if strings.Contains(script, "docker ps -a --format '{{.Names}}'") {
+			return nodeexec.Result{Stdout: "qabasone-api-1\nqabasone-api-2\n"}, true
+		}
+		return nodeexec.Result{}, false
+	}
+	fx.eng.Connect = func(_ context.Context, n cluster.Node) (nodeexec.Executor, error) {
+		if n.Name == "hq" {
+			return w, nil
+		}
+		return fx.replica, nil
+	}
+	if err := fx.eng.WriterGuard(context.Background()); err != nil {
+		t.Fatalf("compose-named healthy APIs should pass the writer guard: %v", err)
+	}
+	if !fx.writer.Ran("qabasone-api-1") || !fx.writer.Ran("qabasone-api-2") {
+		t.Fatalf("writer guard did not inspect both API containers: %v", fx.writer.Log)
+	}
+}
+
 func TestContainerProblems(t *testing.T) {
 	out := "qabas1-api|Up 1 minute (healthy)\nqabas1-minio-init|Exited (0) 2 minutes ago\nqabas1-app|Restarting (1) 3 seconds ago\nqabas1-dash|Up 1 minute (unhealthy)\nqabas1-siraj|Exited (137) 1 minute ago\n"
 	problems, seen := containerProblems(out)
