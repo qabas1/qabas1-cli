@@ -46,6 +46,7 @@ var ErrNotModified = errors.New("Replica was NOT modified.")
 // Preflight gathers read-only facts from the new node and the writer.
 type Preflight struct {
 	OS, Arch, Docker, Compose string
+	WSL, DockerDesktop        bool
 	Systemd                   bool
 	DiskFreeKB                int64
 	ExistingStack             []string
@@ -74,6 +75,8 @@ echo "arch=$(uname -m)"
 if command -v docker >/dev/null 2>&1; then echo "docker=$(docker version --format '{{.Server.Version}}' 2>/dev/null)"; else echo "docker="; fi
 if docker compose version --short >/dev/null 2>&1; then echo "compose=$(docker compose version --short)"; else echo "compose="; fi
 if command -v systemctl >/dev/null 2>&1; then echo "systemd=yes"; else echo "systemd=no"; fi
+if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then echo "wsl=yes"; else echo "wsl=no"; fi
+if docker info --format '{{.OperatingSystem}}' 2>/dev/null | grep -qi 'Docker Desktop'; then echo "docker_desktop=yes"; else echo "docker_desktop=no"; fi
 d=/var/lib/docker; [ -d "$d" ] || d=/
 echo "diskfree_kb=$(df -Pk "$d" | awk 'NR==2{print $4}')"
 echo "stack=$(docker ps -a --filter name=^qabas1- --format '{{.Names}}' 2>/dev/null | tr '\n' ',')"
@@ -94,6 +97,7 @@ func (e *Engine) preflight(ctx context.Context, name string, opt AddOptions) (Pr
 	f := facts(out)
 	pf.OS, pf.Arch, pf.Docker, pf.Compose = f["os"], f["arch"], f["docker"], f["compose"]
 	pf.Systemd = f["systemd"] == "yes"
+	pf.WSL, pf.DockerDesktop = f["wsl"] == "yes", f["docker_desktop"] == "yes"
 	pf.DiskFreeKB, _ = strconv.ParseInt(f["diskfree_kb"], 10, 64)
 	for _, s := range strings.Split(f["stack"], ",") {
 		if s != "" {
@@ -137,6 +141,9 @@ func (e *Engine) preflight(ctx context.Context, name string, opt AddOptions) (Pr
 	}
 	if !pf.Systemd {
 		problems = append(problems, "systemd is required (WireGuard and the lease timer)")
+	}
+	if pf.WSL && pf.DockerDesktop {
+		problems = append(problems, "Docker Desktop's engine is separate from this WSL distribution's WireGuard tunnel; disable Docker Desktop WSL integration for this distribution and install Docker Engine inside it")
 	}
 	if opt.Bootstrap != nil {
 		if err := SupportedOS(pf.OSID, pf.OSVersion); err != nil {
@@ -277,12 +284,20 @@ func (e *Engine) Add(ctx context.Context, opt AddOptions) (*Report, error) {
 			e.slotHint(hintCtx, *n)
 			cancel()
 		}
-		return nil, fmt.Errorf("%s: %w (resume with: qabas replica add %s --resume)", p, err, name)
+		resume := "qabas replica add " + name + " --resume"
+		if opt.Bootstrap == nil {
+			resume += " --no-bootstrap"
+		}
+		return nil, fmt.Errorf("%s: %w (resume with: %s)", p, err, resume)
 	}
 	step := func(p Phase, fn func() error) error {
 		recheckUpstream := p == PhaseUpstream && !st.Done(PhaseSeed)
 		refreshStorage := p == PhaseStorage && opt.RefreshStorage
-		if st.Done(p) && p != PhasePreflight && p != PhaseVerify && !recheckUpstream && !refreshStorage {
+		// Refresh Compose files and images on every resume until the stack starts.
+		// The Docker engine may have changed since an earlier STACK phase (notably
+		// when moving a WSL replica from Docker Desktop to local Docker Engine).
+		rerunStack := p == PhaseStack && !st.Done(PhaseStart)
+		if st.Done(p) && p != PhasePreflight && p != PhaseVerify && !recheckUpstream && !refreshStorage && !rerunStack {
 			e.logf("  %-10s done (resumed)", p)
 			return nil
 		}
@@ -340,12 +355,21 @@ func (e *Engine) Add(ctx context.Context, opt AddOptions) (*Report, error) {
 		if err := e.ConfigureNode(ctx, name, ro); err != nil {
 			return err
 		}
-		_, err := e.Compose(ctx, name, ro, "pull --quiet")
+		e.logf("    pulling images on %s", name)
+		args := "pull --quiet"
+		if e.ComposeStream != nil {
+			args = "pull"
+		}
+		_, err := e.Compose(ctx, name, ro, args)
 		return err
 	}); err != nil {
 		return fail(PhaseStack, err)
 	}
-	if err := step(PhaseSeed, func() error { return e.Seed(ctx, name, st.SeedOwned) }); err != nil {
+	if err := step(PhaseSeed, func() error {
+		return e.progress(ctx, "copying PostgreSQL to "+name, func() error {
+			return e.Seed(ctx, name, st.SeedOwned)
+		})
+	}); err != nil {
 		return fail(PhaseSeed, err)
 	}
 	if err := step(PhaseStorage, func() error {
@@ -608,13 +632,18 @@ func (e *Engine) PinConninfo(ctx context.Context, name, upstreamIP, password str
 
 // StartStack brings the full role stack up and waits for the API.
 func (e *Engine) StartStack(ctx context.Context, name string, opt StackOptions) error {
+	e.logf("    starting services on %s", name)
 	if _, err := e.Compose(ctx, name, opt, "up -d --remove-orphans"); err != nil {
 		return err
 	}
-	if err := e.WaitHealthy(ctx, name, pgctl.Container, 3*time.Minute); err != nil {
+	if err := e.progress(ctx, "waiting for PostgreSQL on "+name, func() error {
+		return e.WaitHealthy(ctx, name, pgctl.Container, 3*time.Minute)
+	}); err != nil {
 		return err
 	}
-	return e.WaitHealthy(ctx, name, "qabas1-api", 4*time.Minute)
+	return e.progress(ctx, "waiting for API on "+name, func() error {
+		return e.WaitHealthy(ctx, name, "qabas1-api", 4*time.Minute)
+	})
 }
 
 // WaitHealthy polls a container's health status (or running state without healthcheck).

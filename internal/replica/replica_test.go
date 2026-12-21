@@ -423,6 +423,42 @@ func TestWriteHBARefusesFallbackWhenDockerNetworkMissing(t *testing.T) {
 	}
 }
 
+func TestPreflightRejectsDockerDesktopForWSLReplica(t *testing.T) {
+	fx := newFixture(t, preflightOK+"wsl=yes\ndocker_desktop=yes\n")
+	fx.eng.Cluster.Upsert(cluster.Node{Name: "dr1", Role: cluster.RoleStandby, WGIP: "10.66.0.2"})
+	_, err := fx.eng.preflight(context.Background(), "dr1", AddOptions{})
+	if err == nil || !strings.Contains(err.Error(), "Docker Desktop's engine is separate") {
+		t.Fatalf("expected actionable WSL Docker Desktop failure, got %v", err)
+	}
+}
+
+func TestEnsureDataNetworkCreatesComposeNetwork(t *testing.T) {
+	fx := newFixture(t, preflightOK)
+	fx.eng.Cluster.Upsert(cluster.Node{Name: "dr1", Role: cluster.RoleStandby, WGIP: "10.66.0.2"})
+	if err := fx.eng.ensureDataNetwork(context.Background(), "dr1"); err != nil {
+		t.Fatal(err)
+	}
+	if !fx.replica.Ran("docker network create --label com.docker.compose.project=qabasone --label com.docker.compose.network=qabasone_data qabasone_qabasone_data") {
+		t.Fatalf("missing data network creation: %v", fx.replica.Log)
+	}
+}
+
+func TestReplicaRemovalCleansCopiedCredentials(t *testing.T) {
+	script := replicaCredentialCleanupScript(nodestack.Remote)
+	for _, path := range []string{
+		"/etc/qabasone/github-token", "/etc/qabasone/ghcr-token",
+		"/etc/qabasone/.env.api", "/etc/qabasone/.env.worker",
+		"/etc/qabasone/secret-files", "/etc/qabasone/nodes/cluster-shared",
+	} {
+		if !strings.Contains(script, path) {
+			t.Fatalf("cleanup missed %s: %s", path, script)
+		}
+	}
+	if !strings.Contains(script, "docker logout ghcr.io") {
+		t.Fatal("cleanup left Docker registry credentials")
+	}
+}
+
 func TestLinkStorageFailsFastWhenSourceMinIONetworkIsBlocked(t *testing.T) {
 	fx := newFixture(t, preflightOK)
 	fx.eng.Cluster.Upsert(cluster.Node{Name: "dr1", Role: cluster.RoleStandby, WGIP: "10.66.0.2"})

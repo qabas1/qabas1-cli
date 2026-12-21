@@ -43,7 +43,11 @@ type Engine struct {
 	// KeyCheck dials a node with only the cluster SSH key (nil = skip the proof).
 	KeyCheck func(ctx context.Context, n cluster.Node) error
 	Log      func(format string, args ...any)
-	Now      func() time.Time
+	// Progress displays a live status while a long operation runs.
+	Progress func(ctx context.Context, label string, work func() error) error
+	// ComposeStream presents Compose's own per-service progress when interactive.
+	ComposeStream func(ctx context.Context, x nodeexec.Executor, command string) error
+	Now           func() time.Time
 	// ProbeTCP reports whether host:port accepts TCP (closed-port verification).
 	ProbeTCP func(ctx context.Context, addr string) bool
 
@@ -54,6 +58,13 @@ func (e *Engine) logf(format string, args ...any) {
 	if e.Log != nil {
 		e.Log(format, args...)
 	}
+}
+
+func (e *Engine) progress(ctx context.Context, label string, work func() error) error {
+	if e.Progress != nil {
+		return e.Progress(ctx, label, work)
+	}
+	return work()
 }
 
 func (e *Engine) now() time.Time {

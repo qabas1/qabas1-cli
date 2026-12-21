@@ -228,11 +228,13 @@ func printPlan(e *env, n cluster.Node, boot *replica.BootstrapOptions) {
 
 // runReplicaAdd provisions (or resumes) a replica with an existing engine.
 func runReplicaAdd(cmd *cobra.Command, e *env, de *dr.Engine, n cluster.Node, resume, rebuild, relay, refreshStorage bool, boot *replica.BootstrapOptions) error {
+	de.ComposeStream = replicaComposeStream(e.Out)
 	for _, err := range de.PruneInvites(cmd.Context()) {
 		e.Out.Warnf("%v\n", err)
 	}
 	host, port := n.SSHEndpoint()
 	e.Out.Printf("Provisioning replica %s (%s)\n", n.Name, sshx.Addr(host, port))
+	e.Out.Warnf("This replica receives a full database/object copy and server runtime credentials. Use only a trusted, managed host.\n")
 	writer := de.Cluster.Writer
 	rep, err := de.Add(cmd.Context(), replica.AddOptions{
 		Node: n, Resume: resume, Rebuild: rebuild, RefreshStorage: refreshStorage,
@@ -465,6 +467,9 @@ The script expires (--ttl). Expired, unused invites are revoked automatically.`,
 						e.Out.Printf("would register %s (WireGuard only) and write %s\n", name, replica.InvitePath(e.Paths, name))
 					}
 					return nil
+				}
+				if !revoke {
+					e.Out.Warnf("A replica receives a full database/object copy and server runtime credentials. Use only a trusted, managed host.\n")
 				}
 				de, err := e.newDREngine(c, engineOpts{identity: identityFlag(cmd)})
 				if err != nil {

@@ -148,6 +148,7 @@ func (e *env) newReplicaEngine(c *cluster.Cluster, o engineOpts) (*replica.Engin
 		CLI:      &replica.CLIBuild{Version: version.Version, Commit: version.Commit},
 		Registry: func() (string, string) { return release.GHCRUsername(), release.GHCRToken() },
 		Log:      func(format string, a ...any) { e.Out.Printf(format+"\n", a...) },
+		Progress: replicaProgress(e.Out),
 		ProbeTCP: func(ctx context.Context, addr string) bool {
 			d := net.Dialer{Timeout: 3 * time.Second}
 			conn, err := d.DialContext(ctx, "tcp", addr)

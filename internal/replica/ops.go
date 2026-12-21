@@ -193,9 +193,7 @@ func (e *Engine) Remove(ctx context.Context, name string, opt RemoveOptions) []e
 			warns = append(warns, fmt.Errorf("compose down on %s: %w", name, err))
 		}
 		l := e.Layout(name)
-		cleanup := "set -eu\nrm -rf " + nodeexec.Quote(l.ConfigDir+"/nodes/"+cluster.SharedScope) + " " +
-			nodeexec.Quote(l.ConfigDir+"/cluster.yaml") + " " + nodeexec.Quote(l.RoleFile()) + " " +
-			nodeexec.Quote(l.ComposeDir+"/"+nodestack.OverlaysFile) + "\n"
+		cleanup := replicaCredentialCleanupScript(l)
 		if _, err := run(ctx, x, cleanup); err != nil {
 			warns = append(warns, fmt.Errorf("cleanup on %s: %w", name, err))
 		}
@@ -236,6 +234,28 @@ func (e *Engine) Remove(ctx context.Context, name string, opt RemoveOptions) []e
 		warns = append(warns, fmt.Errorf("stop the unused relay: %w", err))
 	}
 	return warns
+}
+
+// replicaCredentialCleanupScript removes every writer credential copied by
+// BOOTSTRAP and STACK. Detaching a replica must not leave them on the old host.
+func replicaCredentialCleanupScript(l nodestack.Layout) string {
+	files := []string{
+		l.ConfigDir + "/cluster.yaml", l.RoleFile(), l.ComposeDir + "/" + nodestack.OverlaysFile,
+		l.ConfigDir + "/github-token", l.ConfigDir + "/ghcr-token", l.ConfigDir + "/ghcr-username",
+		l.ConfigDir + "/secrets.catalog.yaml", l.ConfigDir + "/pg/tls/server.key",
+	}
+	for _, name := range envFiles {
+		files = append(files, l.ConfigDir+"/"+name)
+	}
+	var b strings.Builder
+	b.WriteString("set -eu\n")
+	b.WriteString("docker logout ghcr.io >/dev/null 2>&1 || true\n")
+	b.WriteString("rm -f")
+	for _, file := range files {
+		b.WriteString(" " + nodeexec.Quote(file))
+	}
+	b.WriteString("\nrm -rf " + nodeexec.Quote(l.ConfigDir+"/nodes/"+cluster.SharedScope) + " " + nodeexec.Quote(l.ConfigDir+"/secret-files") + "\n")
+	return b.String()
 }
 
 // tunnelTeardownScript removes the relay client and WireGuard on a node. For a node

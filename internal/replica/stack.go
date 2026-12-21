@@ -114,7 +114,32 @@ func (e *Engine) ConfigureNode(ctx context.Context, name string, opt StackOption
 	if err := e.ensureTLS(ctx, x, n, l); err != nil {
 		return err
 	}
+	if name != e.Self {
+		if err := e.ensureDataNetwork(ctx, name); err != nil {
+			return err
+		}
+	}
 	return e.WriteHBA(ctx, name)
+}
+
+// ensureDataNetwork creates the first Compose data network before WriteHBA needs
+// its actual subnet. The labels let Compose adopt the network on its first up.
+func (e *Engine) ensureDataNetwork(ctx context.Context, name string) error {
+	x, err := e.Exec(ctx, name)
+	if err != nil {
+		return err
+	}
+	const network = "qabasone_qabasone_data"
+	if out, err := run(ctx, x, "docker network inspect "+network+" --format '{{.ID}}' 2>/dev/null || true"); err != nil {
+		return err
+	} else if strings.TrimSpace(out) != "" {
+		return nil
+	}
+	_, err = run(ctx, x, "docker network create --label com.docker.compose.project=qabasone --label com.docker.compose.network=qabasone_data "+network)
+	if err != nil {
+		return fmt.Errorf("create Docker data network on %s: %w", name, err)
+	}
+	return nil
 }
 
 // mountDirsScript makes the directories bind-mounted into containers traversable by
@@ -413,6 +438,9 @@ func (e *Engine) Compose(ctx context.Context, name string, opt StackOptions, arg
 				}
 			}
 		}
+	}
+	if e.ComposeStream != nil {
+		return "", e.ComposeStream(ctx, x, command)
 	}
 	return run(ctx, x, command)
 }

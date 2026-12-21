@@ -34,6 +34,12 @@ type Executor interface {
 	Close() error
 }
 
+// StreamExecutor writes output as the command runs. It is used for interactive
+// Docker Compose progress; ordinary scripts continue to use buffered Run.
+type StreamExecutor interface {
+	RunStream(ctx context.Context, script string, stdin io.Reader, output io.Writer, tty bool) (Result, error)
+}
+
 // ScriptError is a non-zero exit with redacted output.
 type ScriptError struct {
 	Node     string
@@ -91,6 +97,24 @@ func (l *Local) Run(ctx context.Context, script string, stdin io.Reader) (Result
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = &out, &errb, stdin
 	err := runCtx(ctx, cmd.Start, cmd.Wait, func() { killLocalProcessTree(cmd.Process) })
 	res := Result{Stdout: out.String(), Stderr: errb.String()}
+	if err != nil {
+		var ee interface{ ExitCode() int }
+		if errors.As(err, &ee) {
+			res.ExitCode = ee.ExitCode()
+			return res, nil
+		}
+		return res, err
+	}
+	return res, nil
+}
+
+func (l *Local) RunStream(ctx context.Context, script string, stdin io.Reader, output io.Writer, tty bool) (Result, error) {
+	cmd := execx.Command("sh", "-c", script)
+	prepareLocalCommand(cmd)
+	var errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr, cmd.Stdin = output, io.MultiWriter(output, &errb), stdin
+	err := runCtx(ctx, cmd.Start, cmd.Wait, func() { killLocalProcessTree(cmd.Process) })
+	res := Result{Stderr: errb.String()}
 	if err != nil {
 		var ee interface{ ExitCode() int }
 		if errors.As(err, &ee) {
@@ -170,6 +194,36 @@ func (r *Remote) Run(ctx context.Context, script string, stdin io.Reader) (Resul
 	}
 	err = runCtx(ctx, func() error { return sess.Start(cmd) }, sess.Wait, func() { _ = sess.Signal(ssh.SIGKILL) })
 	res := Result{Stdout: out.String(), Stderr: errb.String()}
+	if err != nil {
+		var ee *ssh.ExitError
+		if errors.As(err, &ee) {
+			res.ExitCode = ee.ExitStatus()
+			return res, nil
+		}
+		return res, err
+	}
+	return res, nil
+}
+
+func (r *Remote) RunStream(ctx context.Context, script string, stdin io.Reader, output io.Writer, tty bool) (Result, error) {
+	sess, err := r.client.NewSession()
+	if err != nil {
+		return Result{}, err
+	}
+	defer sess.Close()
+	if tty {
+		if err := sess.RequestPty("xterm", 40, 120, ssh.TerminalModes{ssh.ECHO: 0}); err != nil {
+			return Result{}, err
+		}
+	}
+	var errb bytes.Buffer
+	sess.Stdout, sess.Stderr, sess.Stdin = output, io.MultiWriter(output, &errb), stdin
+	cmd := "sh -c " + Quote(script)
+	if r.sudo {
+		cmd = "sudo -n " + cmd
+	}
+	err = runCtx(ctx, func() error { return sess.Start(cmd) }, sess.Wait, func() { _ = sess.Signal(ssh.SIGKILL) })
+	res := Result{Stderr: errb.String()}
 	if err != nil {
 		var ee *ssh.ExitError
 		if errors.As(err, &ee) {
