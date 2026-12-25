@@ -48,11 +48,23 @@ func TestScaleCountReadsSavedComposeEnv(t *testing.T) {
 	if got := scaleCount(e); got != 2 {
 		t.Fatalf("default count = %d", got)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "api-replicas.env"), []byte("QABAS_API_REPLICAS=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := scaleCount(e); got != 1 {
+		t.Fatalf("saved count = %d", got)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "api-replicas.env"), []byte("QABAS_API_REPLICAS=4\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got := scaleCount(e); got != 4 {
 		t.Fatalf("saved count = %d", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "api-replicas.env"), []byte("QABAS_API_REPLICAS=0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := scaleCount(e); got != 2 {
+		t.Fatalf("invalid saved count fallback = %d", got)
 	}
 }
 

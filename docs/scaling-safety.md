@@ -18,10 +18,19 @@ it hashes the logical server name and can then distribute requests among that
 name's resolved addresses, defeating polling affinity. The live regression
 checks requests against two addresses, not merely the rendered directive.
 
-`qabas scale api N` refuses legacy gateway routing and an installed scale overlay
-that lacks PgBouncer session pooling or explicit `PG_POOL_MAX`. It never silently
-replaces an operator's cached overlay. Update that file from the reviewed deploy
-revision and rerun `qabas gateway apply` before scaling with the new CLI.
+`qabas scale api N` accepts 1 to 4 API replicas, refuses legacy gateway routing
+and an installed scale overlay that lacks PgBouncer session pooling or explicit
+`PG_POOL_MAX`. It never silently replaces an operator's cached overlay. Update
+that file from the reviewed deploy revision and rerun `qabas gateway apply`
+before scaling with the new CLI.
+One API replica is supported for lower-capacity deployments, but removes API
+replica redundancy. Autoscaling continues to maintain a floor of two; disable it
+before manually setting one replica if you need to keep the service at one.
+
+```sh
+sudo qabas autoscale disable  # if autoscaling is enabled
+sudo qabas scale api 1
+```
 
 The CLI renders effective Compose settings before changing capacity. It sums
 API replica pools and each defined API-image worker's own pool maximum against

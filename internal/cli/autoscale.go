@@ -130,9 +130,12 @@ func autoscalePass(e *env, now time.Time) error {
 		if count < scaleMax && !s.HighSince.IsZero() && now.Sub(s.HighSince) >= 3*time.Minute {
 			next++
 		}
-		if count > scaleMin && !s.LowSince.IsZero() && now.Sub(s.LowSince) >= 10*time.Minute {
+		if count > autoscaleMin && !s.LowSince.IsZero() && now.Sub(s.LowSince) >= 10*time.Minute {
 			next--
 		}
+	}
+	if next < autoscaleMin {
+		next = autoscaleMin
 	}
 	if next != count {
 		if next > count {
@@ -169,7 +172,7 @@ func newAutoscaleCmd(f *flags) *cobra.Command {
 			if runtime.GOOS != "linux" {
 				return fmt.Errorf("autoscale timer requires Linux systemd")
 			}
-			if err := setAPIScale(e, scaleMin); err != nil {
+			if err := setAPIScale(e, scaleDefault); err != nil {
 				return err
 			}
 			if f.DryRun {

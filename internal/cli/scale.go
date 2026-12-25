@@ -17,19 +17,21 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const scaleMin = 2
+const scaleMin = 1
+const scaleDefault = 2
 const scaleMax = 4
+const autoscaleMin = 2
 
 func scaleCountFile(e *env) string { return filepath.Join(e.Paths.ConfigDir, "api-replicas.env") }
 
 func scaleCount(e *env) int {
 	b, err := os.ReadFile(scaleCountFile(e))
 	if err != nil {
-		return scaleMin
+		return scaleDefault
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(string(b), "QABAS_API_REPLICAS=")))
 	if err != nil || n < scaleMin || n > scaleMax {
-		return scaleMin
+		return scaleDefault
 	}
 	return n
 }
@@ -158,7 +160,7 @@ func validateAPIRouting(conf string) error {
 
 func newScaleCmd(f *flags) *cobra.Command {
 	cmd := &cobra.Command{Use: "scale", Short: "Set service capacity", RunE: parentHelp()}
-	cmd.AddCommand(&cobra.Command{Use: "api REPLICAS", Short: "Run 2 to 4 API replicas", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+	cmd.AddCommand(&cobra.Command{Use: "api REPLICAS", Short: "Run 1 to 4 API replicas", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
 		n, err := strconv.Atoi(args[0])
 		if err != nil {
 			return fmt.Errorf("invalid replica count %q", args[0])
