@@ -272,7 +272,7 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 		return err
 	}
 	if !scoped || plan.Service == "api" || containsService(plan.PullServices, "api") {
-		if err := e.Runtime.VerifyAPIWorkerEntrypoints(plan.Target, env); err != nil {
+		if err := e.Runtime.VerifyAPIWorkerEntrypoints(plan.Target, bundle, env); err != nil {
 			return err
 		}
 	}

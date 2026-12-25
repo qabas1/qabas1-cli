@@ -24,7 +24,9 @@ replaces an operator's cached overlay. Update that file from the reviewed deploy
 revision and rerun `qabas gateway apply` before scaling with the new CLI.
 
 The CLI renders effective Compose settings before changing capacity. It sums
-API replica pools and each defined API-image worker's own pool maximum against
+API replica pools and each long-running service using the API image (using each
+service's own `PG_POOL_MAX`), including new worker pools discovered from Compose,
+against
 `DB_MAX_CONNECTIONS_BUDGET` (default 80), and checks session-pool server/client
 capacity. Profiled worker definitions are conservatively included. This does not
 discover arbitrary extra processes, actual PostgreSQL max_connections, or pools

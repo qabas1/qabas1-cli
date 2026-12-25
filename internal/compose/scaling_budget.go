@@ -22,6 +22,8 @@ func (r *Runtime) CheckScalePoolBudget(p paths.Paths, env []string, replicas int
 func validateScalePoolBudget(raw []byte, replicas int) error {
 	var doc struct {
 		Services map[string]struct {
+			Image       string            `json:"image"`
+			Restart     string            `json:"restart"`
 			Environment map[string]string `json:"environment"`
 			Deploy      struct {
 				Replicas *int `json:"replicas"`
@@ -32,7 +34,7 @@ func validateScalePoolBudget(raw []byte, replicas int) error {
 		return fmt.Errorf("cannot decode Compose configuration for the database connection budget")
 	}
 	api, ok := doc.Services["api"]
-	if !ok || replicas < 1 {
+	if !ok || replicas < 1 || api.Image == "" {
 		return fmt.Errorf("missing API service or invalid API replica count")
 	}
 	read := func(values map[string]string, key string, fallback, maximum int) (int, error) {
@@ -56,12 +58,8 @@ func validateScalePoolBudget(raw []byte, replicas int) error {
 	}
 	apiConnections := replicas * apiMax
 	total := apiConnections
-	for _, name := range APIImageServices() {
-		if name == "api" {
-			continue
-		}
-		worker, exists := doc.Services[name]
-		if !exists {
+	for name, worker := range doc.Services {
+		if name == "api" || worker.Image != api.Image || worker.Restart == "no" {
 			continue
 		}
 		maximum, err := read(worker.Environment, "PG_POOL_MAX", 10, 100)
