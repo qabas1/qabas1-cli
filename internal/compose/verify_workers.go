@@ -8,18 +8,9 @@ import (
 	"github.com/qabas1/qabas1-cli/internal/manifest"
 )
 
-// RequiredAPIWorkerEntrypoints are Node entry files that compose workers run from
-// the shared qabas1-api image. Missing any of these causes crash-loops after deploy.
-var RequiredAPIWorkerEntrypoints = []string{
-	"dist/modules/driver-app/operations.worker.cli.js",
-	"dist/modules/notifications/notifications.worker.cli.js",
-	"dist/modules/printables/printables.worker.js",
-	"dist/modules/audit/audit.cleanup.js",
-}
-
 // VerifyAPIWorkerEntrypoints checks that the pulled API image contains the worker
 // CLI files referenced by qabas1-deploy compose services.
-func (r *Runtime) VerifyAPIWorkerEntrypoints(rel *manifest.Release, env []string) error {
+func (r *Runtime) VerifyAPIWorkerEntrypoints(rel *manifest.Release, composeYAML []byte, env []string) error {
 	if rel == nil {
 		return exitcode.New(exitcode.InvalidInput, "release is required to verify API worker entrypoints")
 	}
@@ -27,7 +18,11 @@ func (r *Runtime) VerifyAPIWorkerEntrypoints(rel *manifest.Release, env []string
 	if image == "" || !strings.Contains(image, "@") {
 		return exitcode.New(exitcode.InvalidInput, "API image digest is required to verify worker entrypoints")
 	}
-	for _, path := range RequiredAPIWorkerEntrypoints {
+	paths, err := WorkerEntrypointsForImage(composeYAML, "QABASONE_API_IMAGE")
+	if err != nil {
+		return exitcode.Wrap(exitcode.Compatibility, err)
+	}
+	for _, path := range paths {
 		if err := r.verifyImageHasFile(image, path, env); err != nil {
 			return err
 		}

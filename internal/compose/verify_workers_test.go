@@ -26,13 +26,24 @@ func TestVerifyAPIWorkerEntrypointsOK(t *testing.T) {
 			},
 		},
 	}
-	if err := rt.VerifyAPIWorkerEntrypoints(rel, nil); err != nil {
+	composeYAML := []byte(`services:
+  api:
+    image: ${QABASONE_API_IMAGE}
+  operations-worker:
+    image: ${QABASONE_API_IMAGE}
+    command: [node, dist/modules/driver-app/operations.worker.cli.js]
+  new-pool:
+    image: ${QABASONE_API_IMAGE}
+    command: [node, dist/workers/runtime/worker.cli.js]
+`)
+	if err := rt.VerifyAPIWorkerEntrypoints(rel, composeYAML, nil); err != nil {
 		t.Fatalf("VerifyAPIWorkerEntrypoints: %v", err)
 	}
-	if len(calls) != len(RequiredAPIWorkerEntrypoints) {
-		t.Fatalf("calls=%d, want %d", len(calls), len(RequiredAPIWorkerEntrypoints))
+	wantPaths := []string{"dist/modules/driver-app/operations.worker.cli.js", "dist/workers/runtime/worker.cli.js"}
+	if len(calls) != len(wantPaths) {
+		t.Fatalf("calls=%d, want %d", len(calls), len(wantPaths))
 	}
-	for i, path := range RequiredAPIWorkerEntrypoints {
+	for i, path := range wantPaths {
 		got := calls[i]
 		wantTail := []string{"run", "--rm", "--entrypoint", "test", "ghcr.io/qabas1/qabas1-api@sha256:abc", "-f", path}
 		if len(got) < 2 || got[0] != "docker" {
@@ -65,7 +76,14 @@ func TestVerifyAPIWorkerEntrypointsMissing(t *testing.T) {
 			},
 		},
 	}
-	err := rt.VerifyAPIWorkerEntrypoints(rel, nil)
+	composeYAML := []byte(`services:
+  api:
+    image: ${QABASONE_API_IMAGE}
+  operations-worker:
+    image: ${QABASONE_API_IMAGE}
+    command: [node, dist/modules/driver-app/operations.worker.cli.js]
+`)
+	err := rt.VerifyAPIWorkerEntrypoints(rel, composeYAML, nil)
 	if err == nil {
 		t.Fatal("expected error")
 	}
