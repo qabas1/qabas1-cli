@@ -344,10 +344,30 @@ func enableEdgeMaintenance(until time.Time, pageFlag string) error {
 	if err := os.MkdirAll(layout.HTMLDir, 0o755); err != nil {
 		return err
 	}
+	previousFlag, err := os.ReadFile(flag)
+	flagExisted := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	if err := os.WriteFile(flag, []byte(until.Format(time.RFC3339)+"\n"), 0o644); err != nil {
 		return err
 	}
-	return reloadEdgeNginx(layout.Container)
+	if err := reloadEdgeNginx(layout.Container); err != nil {
+		var restoreErr error
+		if flagExisted {
+			restoreErr = os.WriteFile(flag, previousFlag, 0o644)
+		} else {
+			restoreErr = os.Remove(flag)
+			if os.IsNotExist(restoreErr) {
+				restoreErr = nil
+			}
+		}
+		if restoreErr != nil {
+			return fmt.Errorf("%w (also failed to restore maintenance flag: %v)", err, restoreErr)
+		}
+		return err
+	}
+	return nil
 }
 
 func disableEdgeMaintenance() error {

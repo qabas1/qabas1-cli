@@ -376,6 +376,64 @@ func TestEnableFailsWhenIncludeMissing(t *testing.T) {
 	}
 }
 
+func TestEnableMaintenanceRestoresFlagWhenReloadFails(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		previousFlag string
+		wantFlag     string
+		wantAbsent   bool
+	}{
+		{name: "new flag", wantAbsent: true},
+		{name: "existing flag", previousFlag: "previous maintenance\n", wantFlag: "previous maintenance\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			confDir := filepath.Join(root, "conf.d")
+			if err := os.MkdirAll(confDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(confDir, "app.conf"), []byte("include /etc/nginx/includes/qabas1-maintenance.conf;"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("QABAS_EDGE_NGINX_DIR", root)
+
+			origLook, origReload := edgeDockerLookPath, edgeReloadNginx
+			t.Cleanup(func() { edgeDockerLookPath, edgeReloadNginx = origLook, origReload })
+			edgeDockerLookPath = func(string) (string, error) { return "docker", nil }
+			reloadErr := errors.New("nginx: host not found in upstream")
+			edgeReloadNginx = func(string) error { return reloadErr }
+
+			flag := filepath.Join(root, "html", "qabas1-maintenance.enabled")
+			if tc.previousFlag != "" {
+				if err := os.MkdirAll(filepath.Dir(flag), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(flag, []byte(tc.previousFlag), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			err := enableEdgeMaintenance(time.Now().Add(time.Hour), "")
+			if !errors.Is(err, reloadErr) {
+				t.Fatalf("got %v, want reload error", err)
+			}
+			got, readErr := os.ReadFile(flag)
+			if tc.wantAbsent {
+				if !os.IsNotExist(readErr) {
+					t.Fatalf("maintenance flag should be removed, read error=%v contents=%q", readErr, got)
+				}
+				return
+			}
+			if readErr != nil {
+				t.Fatalf("read restored flag: %v", readErr)
+			}
+			if string(got) != tc.wantFlag {
+				t.Fatalf("flag=%q, want %q", got, tc.wantFlag)
+			}
+		})
+	}
+}
+
 func TestResolveMaintenancePagePath(t *testing.T) {
 	t.Setenv("QABAS_MAINTENANCE_PAGE", "/from/env.html")
 	if got := resolveMaintenancePagePath(""); got != "/from/env.html" {
