@@ -43,22 +43,23 @@ func Resolve() Paths {
 // Defaults returns the OS default layout, ignoring QABAS_* overrides.
 func Defaults() Paths { return defaults() }
 
-func (p Paths) ConfigFile() string  { return filepath.Join(p.ConfigDir, "config.yaml") }
-func (p Paths) SecretsFile() string { return filepath.Join(p.ConfigDir, "secrets.env") }
-func (p Paths) EnvAPI() string      { return filepath.Join(p.ConfigDir, ".env.api") }
-func (p Paths) EnvMigrate() string  { return filepath.Join(p.ConfigDir, ".env.migrate") }
-func (p Paths) EnvWorker() string   { return filepath.Join(p.ConfigDir, ".env.worker") }
-func (p Paths) EnvApp() string      { return filepath.Join(p.ConfigDir, ".env.app") }
-func (p Paths) EnvDash() string     { return filepath.Join(p.ConfigDir, ".env.dash") }
-func (p Paths) EnvSiraj() string    { return filepath.Join(p.ConfigDir, ".env.siraj") }
-func (p Paths) EnvCompose() string  { return filepath.Join(p.ConfigDir, ".env") }
-func (p Paths) StateFile() string   { return filepath.Join(p.StateDir, "state.json") }
-func (p Paths) HistoryFile() string { return filepath.Join(p.StateDir, "history.jsonl") }
-func (p Paths) Deployments() string { return filepath.Join(p.StateDir, "deployments") }
-func (p Paths) Releases() string    { return filepath.Join(p.StateDir, "releases") }
-func (p Paths) Backups() string     { return filepath.Join(p.StateDir, "backups") }
-func (p Paths) ComposeDir() string  { return filepath.Join(p.StateDir, "compose") }
-func (p Paths) ComposeFile() string { return filepath.Join(p.ComposeDir(), "compose.yaml") }
+func (p Paths) ConfigFile() string      { return filepath.Join(p.ConfigDir, "config.yaml") }
+func (p Paths) SecretsFile() string     { return filepath.Join(p.ConfigDir, "secrets.env") }
+func (p Paths) EnvAPI() string          { return filepath.Join(p.ConfigDir, ".env.api") }
+func (p Paths) EnvMigrate() string      { return filepath.Join(p.ConfigDir, ".env.migrate") }
+func (p Paths) EnvWorker() string       { return filepath.Join(p.ConfigDir, ".env.worker") }
+func (p Paths) EnvApp() string          { return filepath.Join(p.ConfigDir, ".env.app") }
+func (p Paths) EnvDash() string         { return filepath.Join(p.ConfigDir, ".env.dash") }
+func (p Paths) EnvSiraj() string        { return filepath.Join(p.ConfigDir, ".env.siraj") }
+func (p Paths) EnvCompose() string      { return filepath.Join(p.ConfigDir, ".env") }
+func (p Paths) StateFile() string       { return filepath.Join(p.StateDir, "state.json") }
+func (p Paths) HistoryFile() string     { return filepath.Join(p.StateDir, "history.jsonl") }
+func (p Paths) Deployments() string     { return filepath.Join(p.StateDir, "deployments") }
+func (p Paths) Releases() string        { return filepath.Join(p.StateDir, "releases") }
+func (p Paths) Backups() string         { return filepath.Join(p.StateDir, "backups") }
+func (p Paths) ComposeDir() string      { return filepath.Join(p.StateDir, "compose") }
+func (p Paths) ComposeFile() string     { return filepath.Join(p.ComposeDir(), "compose.yaml") }
+func (p Paths) WorkerPoolsFile() string { return filepath.Join(p.ComposeDir(), "worker-pools.yaml") }
 
 // LogsUIDir holds materialized observability compose assets (Dozzle / Loki / Grafana).
 func (p Paths) LogsUIDir() string { return filepath.Join(p.ComposeDir(), "logs-ui") }
@@ -71,6 +72,9 @@ func (p Paths) LogsUICredentialsFile() string {
 // ComposeFileNext is the staging path for a compose bundle validated before SWITCH.
 func (p Paths) ComposeFileNext() string {
 	return filepath.Join(p.ComposeDir(), "compose.yaml.next")
+}
+func (p Paths) WorkerPoolsFileNext() string {
+	return filepath.Join(p.ComposeDir(), "worker-pools.yaml.next")
 }
 
 // ComposeMigrateMemoryOverride raises migrate one-off RAM for seed (old stacks used 256m).

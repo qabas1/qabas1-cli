@@ -129,6 +129,12 @@ func (c *Client) FetchCompose() ([]byte, error) {
 	return c.fetchRaw("compose/compose.yaml")
 }
 
+// FetchWorkerPools reads the optional deployment-side worker discovery contract.
+// It remains optional for older deploy refs that predate the catalog.
+func (c *Client) FetchWorkerPools() ([]byte, error) {
+	return c.FetchOptionalComposeFile("worker-pools.yaml")
+}
+
 // FetchComposeFile fetches a compose overlay (e.g. compose.replica-ro.yaml) from qabas1-deploy.
 func (c *Client) FetchComposeFile(name string) ([]byte, error) {
 	return c.fetchRaw("compose/" + name)

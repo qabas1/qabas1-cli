@@ -86,6 +86,8 @@ func NewRoot() *cobra.Command {
 	status.SuggestFor = []string{"info", "health"}
 	ps := newPsCmd(f)
 	ps.GroupID = groupCommon
+	workers := newWorkersCmd(f)
+	workers.GroupID = groupCommon
 	topCmd := newTopCmd(f)
 	topCmd.GroupID = groupCommon
 	topCmd.SuggestFor = []string{"dashboard", "monitor", "stats", "watch"}
@@ -176,7 +178,7 @@ func NewRoot() *cobra.Command {
 	lockCmd.SuggestFor = []string{"unlock", "locks"}
 
 	root.AddCommand(
-		install, upgrade, status, ps, topCmd, doctor, guideCmd, logs, auth, login,
+		install, upgrade, status, ps, workers, topCmd, doctor, guideCmd, logs, auth, login,
 		release, backup, restore, cfg, db, maintenance, replicaCmd, relayCmd, drCmd, autopilotCmd, secretsCmd, limitsCmd, scaleCmd, autoscaleCmd, gatewayCmd,
 		deploy, up, start, down, stop, restart, downgrade, rollback, uninstall,
 		history, sysinfoCmd, lockCmd, ver, update, completion,

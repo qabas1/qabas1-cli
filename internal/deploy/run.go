@@ -65,13 +65,33 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 	// Check release assets before writing phase, config, or credentials. A sparse
 	// deploy repository should fail with a useful error and leave the VPS intact.
 	var bundle []byte
+	var workerPools []byte
 	if plan.Service == "" && len(plan.Services) == 0 {
 		bundle, err = e.Client.FetchCompose()
+		if err != nil {
+			return fmt.Errorf("load compose/compose.yaml: %w", err)
+		}
+		workerPools, err = e.Client.FetchWorkerPools()
+		if err != nil {
+			return fmt.Errorf("load compose/worker-pools.yaml: %w", err)
+		}
 	} else {
 		bundle, err = os.ReadFile(e.Paths.ComposeFile())
+		if err != nil {
+			return fmt.Errorf("load compose/compose.yaml: %w", err)
+		}
+		workerPools, err = os.ReadFile(e.Paths.WorkerPoolsFile())
+		if os.IsNotExist(err) {
+			workerPools, err = nil, nil
+		}
+		if err != nil {
+			return fmt.Errorf("load compose/worker-pools.yaml: %w", err)
+		}
 	}
-	if err != nil {
-		return fmt.Errorf("load compose/compose.yaml: %w", err)
+	if len(workerPools) > 0 {
+		if _, err := compose.ParseWorkerPools(workerPools); err != nil {
+			return err
+		}
 	}
 	var catalogRaw []byte
 	var catalog []secrets.Secret
@@ -157,6 +177,9 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 	} else {
 		// Stage compose under compose.yaml.next; promote only at SWITCH.
 		if err := compose.WriteBundleNext(e.Paths, bundle); err != nil {
+			return err
+		}
+		if err := compose.WriteWorkerPoolsNext(e.Paths, workerPools); err != nil {
 			return err
 		}
 		if err := compose.RefreshOverlays(e.Paths, e.Client.FetchComposeFile); err != nil {
@@ -275,6 +298,11 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 		if err := e.Runtime.VerifyAPIWorkerEntrypoints(plan.Target, bundle, env); err != nil {
 			return err
 		}
+		if len(workerPools) > 0 {
+			if err := e.Runtime.VerifyAPIWorkerPools(plan.Target, workerPools); err != nil {
+				return err
+			}
+		}
 	}
 	if err := e.abortIfInterrupted(opt, plan, backupID, "PULL"); err != nil {
 		return err
@@ -296,6 +324,9 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 	err = interrupt.Protect("SWITCH", func() error {
 		if !scoped {
 			if err := compose.PromoteBundle(e.Paths); err != nil {
+				return err
+			}
+			if err := compose.PromoteWorkerPools(e.Paths); err != nil {
 				return err
 			}
 			e.syncLogging(e.Paths.ComposeFile())

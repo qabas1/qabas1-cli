@@ -65,6 +65,8 @@ func TestDeployComposeServices(t *testing.T) {
 		"printables-worker",
 		"operations-worker",
 		"notifications-worker",
+		"integrations-worker",
+		"webhooks-worker",
 		"audit-cleanup",
 	}
 	got := DeployComposeServices("api")
