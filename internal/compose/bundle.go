@@ -71,6 +71,8 @@ func APIImageServices() []string {
 		"printables-worker",
 		"operations-worker",
 		"notifications-worker",
+		"integrations-worker",
+		"webhooks-worker",
 		"audit-cleanup",
 	}
 }
@@ -112,6 +114,15 @@ func WriteBundleNext(p paths.Paths, composeYAML []byte) error {
 	return os.WriteFile(p.ComposeFileNext(), composeYAML, 0o644)
 }
 
+// WriteWorkerPoolsNext stages the release-matched worker catalog. An empty
+// marker means the target deploy ref predates the optional catalog.
+func WriteWorkerPoolsNext(p paths.Paths, raw []byte) error {
+	if err := os.MkdirAll(p.ComposeDir(), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p.WorkerPoolsFileNext(), raw, 0o644)
+}
+
 // RefreshOverlays re-fetches the DR overlays this node applies (compose dir "overlays"
 // file) so they stay on the same release as compose.yaml. A fetch failure keeps the
 // existing overlay; a missing overlay that cannot be fetched is an error.
@@ -146,6 +157,23 @@ func PromoteBundle(p paths.Paths) error {
 		return err
 	}
 	return os.Rename(next, live)
+}
+
+// PromoteWorkerPools replaces the installed discovery contract after Compose
+// has switched. Older deploy refs remove a previously installed catalog.
+func PromoteWorkerPools(p paths.Paths) error {
+	next := p.WorkerPoolsFileNext()
+	raw, err := os.ReadFile(next)
+	if err != nil {
+		return fmt.Errorf("staged worker pool catalog missing: %w", err)
+	}
+	if len(raw) == 0 {
+		if err := os.Remove(p.WorkerPoolsFile()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return os.Remove(next)
+	}
+	return os.Rename(next, p.WorkerPoolsFile())
 }
 
 func SaveReleaseCopy(p paths.Paths, rel *manifest.Release) error {

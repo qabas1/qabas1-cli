@@ -282,6 +282,8 @@ started.
 
 ```bash
 qabas ps
+qabas workers list
+qabas workers status
 sudo qabas up
 sudo qabas up -d --build
 sudo qabas up api -d --build
@@ -289,6 +291,7 @@ sudo qabas down
 sudo qabas down api
 sudo qabas restart
 sudo qabas restart api
+sudo qabas workers restart operations
 sudo qabas stop app
 sudo qabas start app
 ```
