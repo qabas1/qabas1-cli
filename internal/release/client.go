@@ -135,6 +135,16 @@ func (c *Client) FetchWorkerPools() ([]byte, error) {
 	return c.FetchOptionalComposeFile("worker-pools.yaml")
 }
 
+// FetchResourceVerifier reads the deployment-owned runtime diagnostics utility.
+// It is optional for old deploy refs and rollback targets.
+func (c *Client) FetchResourceVerifier() ([]byte, error) {
+	raw, err := c.fetchRaw("scripts/verify-resources.sh")
+	if err != nil && exitcode.CodeOf(err) == exitcode.InvalidInput && err.Error() == "not found: scripts/verify-resources.sh" {
+		return nil, nil
+	}
+	return raw, err
+}
+
 // FetchComposeFile fetches a compose overlay (e.g. compose.replica-ro.yaml) from qabas1-deploy.
 func (c *Client) FetchComposeFile(name string) ([]byte, error) {
 	return c.fetchRaw("compose/" + name)

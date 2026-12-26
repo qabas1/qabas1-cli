@@ -132,7 +132,8 @@ that bounded queue, records a rate-limited diagnostic, and continues the
 business operation. Never synchronously wait for export in an HTTP response,
 database transaction, or job acknowledgement.
 
-The collector and storage services have Docker CPU/memory limits, readiness
+The collector and storage services have CPU scheduling weights, configurable
+auxiliary CPU caps, memory limits, readiness
 checks, bounded retention, and isolated internal networks. Defaults can be
 overridden with:
 
@@ -141,9 +142,16 @@ overridden with:
 | `QABAS_LOGS_RETENTION` | `7d` |
 | `QABAS_METRICS_RETENTION` | `15d` |
 | `QABAS_TRACES_RETENTION` | `168h` |
+| `QABAS_CPU_SHARES_AUXILIARY` | `256` |
+| `QABAS_LOKI_CPU_LIMIT` | `1.5` |
+| `QABAS_GRAFANA_CPU_LIMIT` | `1.0` |
 | `QABAS_ALLOY_CPU_LIMIT` / `QABAS_ALLOY_MEMORY_LIMIT` | `0.50` / `512m` |
-| `QABAS_PROMETHEUS_CPU_LIMIT` / `QABAS_PROMETHEUS_MEMORY_LIMIT` | `0.50` / `384m` |
-| `QABAS_TEMPO_CPU_LIMIT` / `QABAS_TEMPO_MEMORY_LIMIT` | `0.50` / `384m` |
+| `QABAS_PROMETHEUS_CPU_LIMIT` / `QABAS_PROMETHEUS_MEMORY_LIMIT` | `1.0` / `384m` |
+| `QABAS_TEMPO_CPU_LIMIT` / `QABAS_TEMPO_MEMORY_LIMIT` | `1.0` / `384m` |
+
+CPU shares are relative scheduling weights under contention, not reserved CPU
+percentages. Auxiliary caps are ceilings; Grafana, Loki, Alloy, Prometheus, and
+Tempo use 256 shares by default. The telemetry smoke job has no CPU quota.
 
 `qabas logs ui status`, `qabas logs retention`, and `qabas doctor` report
 service health and telemetry volume pressure. Autopilot warns when any

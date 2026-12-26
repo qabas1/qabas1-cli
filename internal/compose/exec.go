@@ -72,12 +72,12 @@ func (r *Runtime) RunOneOffInteractive(p paths.Paths, env []string, service stri
 }
 
 // migrateMemoryOverrideYAML bumps migrate above the legacy 256m init limit so
-// Node+Prisma seed does not get OOM-killed (exit 137). Applied via an extra
-// `docker compose -f` merge — not via `run --memory`, which older Compose rejects.
+// Node+Prisma seed does not get OOM-killed (exit 137). It intentionally does
+// not impose a CPU quota. Applied via an extra Compose merge because older
+// Compose versions reject `run --memory`.
 const migrateMemoryOverrideYAML = `services:
   migrate:
     mem_limit: 1g
-    cpus: "1.0"
     pids_limit: 256
 `
 

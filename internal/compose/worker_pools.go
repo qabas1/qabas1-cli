@@ -3,6 +3,7 @@ package compose
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 
 	"gopkg.in/yaml.v3"
 )
@@ -19,13 +20,27 @@ type WorkerPoolsManifest struct {
 }
 
 type WorkerPool struct {
-	PoolID                 string   `yaml:"poolId" json:"poolId"`
-	Service                string   `yaml:"service" json:"service"`
-	RuntimeContractVersion int      `yaml:"runtimeContractVersion" json:"runtimeContractVersion"`
-	Entrypoint             string   `yaml:"entrypoint" json:"entrypoint"`
-	PoolClass              *string  `yaml:"poolClass" json:"poolClass"`
-	Workloads              []string `yaml:"workloads" json:"workloads"`
-	Replicas               int      `yaml:"replicas" json:"replicas"`
+	PoolID                 string         `yaml:"poolId" json:"poolId"`
+	Service                string         `yaml:"service" json:"service"`
+	RuntimeContractVersion int            `yaml:"runtimeContractVersion" json:"runtimeContractVersion"`
+	Entrypoint             string         `yaml:"entrypoint" json:"entrypoint"`
+	PoolClass              *string        `yaml:"poolClass" json:"poolClass"`
+	Workloads              []string       `yaml:"workloads" json:"workloads"`
+	Replicas               int            `yaml:"replicas" json:"replicas"`
+	Scheduling             Scheduling     `yaml:"scheduling" json:"scheduling"`
+	Limits                 ResourceLimits `yaml:"limits" json:"limits"`
+}
+
+// Scheduling contains relative CPU priority. Shares never reserve CPU capacity.
+type Scheduling struct {
+	CPUShares int `yaml:"cpu_shares" json:"cpu_shares"`
+}
+
+// ResourceLimits contains hard limits only. An omitted CPU field is unlimited.
+type ResourceLimits struct {
+	Memory string `yaml:"memory" json:"memory"`
+	CPU    string `yaml:"cpu" json:"cpu,omitempty"`
+	PIDs   int    `yaml:"pids" json:"pids"`
 }
 
 func ParseWorkerPools(raw []byte) (WorkerPoolsManifest, error) {
@@ -52,6 +67,18 @@ func ParseWorkerPools(raw []byte) (WorkerPoolsManifest, error) {
 		}
 		if pool.PoolClass != nil && !poolClassPattern.MatchString(*pool.PoolClass) {
 			return WorkerPoolsManifest{}, fmt.Errorf("worker pool %s has an invalid compatibility class", pool.PoolID)
+		}
+		if pool.Scheduling.CPUShares != 0 && (pool.Scheduling.CPUShares < 2 || pool.Scheduling.CPUShares > 262144) {
+			return WorkerPoolsManifest{}, fmt.Errorf("worker pool %s has CPU shares outside Docker's supported range", pool.PoolID)
+		}
+		if pool.Scheduling.CPUShares == 0 && pool.Limits.CPU == "" {
+			return WorkerPoolsManifest{}, fmt.Errorf("worker pool %s is missing CPU scheduling or legacy CPU limit", pool.PoolID)
+		}
+		if pool.Limits.CPU != "" {
+			quota, err := strconv.ParseFloat(pool.Limits.CPU, 64)
+			if err != nil || quota <= 0 {
+				return WorkerPoolsManifest{}, fmt.Errorf("worker pool %s has an invalid CPU limit", pool.PoolID)
+			}
 		}
 		seenWorkloads := map[string]bool{}
 		for _, workload := range pool.Workloads {

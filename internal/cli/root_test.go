@@ -28,6 +28,7 @@ func TestRootHelp(t *testing.T) {
 		"install",
 		"upgrade",
 		"ps",
+		"resources",
 		"up",
 		"down",
 		"restart",

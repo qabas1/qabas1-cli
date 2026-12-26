@@ -60,6 +60,9 @@ func (p Paths) Backups() string         { return filepath.Join(p.StateDir, "back
 func (p Paths) ComposeDir() string      { return filepath.Join(p.StateDir, "compose") }
 func (p Paths) ComposeFile() string     { return filepath.Join(p.ComposeDir(), "compose.yaml") }
 func (p Paths) WorkerPoolsFile() string { return filepath.Join(p.ComposeDir(), "worker-pools.yaml") }
+func (p Paths) ResourceVerifierFile() string {
+	return filepath.Join(p.ComposeDir(), "verify-resources.sh")
+}
 
 // LogsUIDir holds materialized observability compose assets (Dozzle / Loki / Grafana).
 func (p Paths) LogsUIDir() string { return filepath.Join(p.ComposeDir(), "logs-ui") }
@@ -75,6 +78,9 @@ func (p Paths) ComposeFileNext() string {
 }
 func (p Paths) WorkerPoolsFileNext() string {
 	return filepath.Join(p.ComposeDir(), "worker-pools.yaml.next")
+}
+func (p Paths) ResourceVerifierFileNext() string {
+	return filepath.Join(p.ComposeDir(), "verify-resources.sh.next")
 }
 
 // ComposeMigrateMemoryOverride raises migrate one-off RAM for seed (old stacks used 256m).

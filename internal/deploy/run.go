@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/qabas1/qabas1-cli/internal/history"
 	"github.com/qabas1/qabas1-cli/internal/host"
 	"github.com/qabas1/qabas1-cli/internal/interrupt"
+	"github.com/qabas1/qabas1-cli/internal/nodestack"
 	"github.com/qabas1/qabas1-cli/internal/release"
 	"github.com/qabas1/qabas1-cli/internal/secrets"
 	"github.com/qabas1/qabas1-cli/internal/state"
@@ -66,6 +68,7 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 	// deploy repository should fail with a useful error and leave the VPS intact.
 	var bundle []byte
 	var workerPools []byte
+	var resourceVerifier []byte
 	if plan.Service == "" && len(plan.Services) == 0 {
 		bundle, err = e.Client.FetchCompose()
 		if err != nil {
@@ -74,6 +77,10 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 		workerPools, err = e.Client.FetchWorkerPools()
 		if err != nil {
 			return fmt.Errorf("load compose/worker-pools.yaml: %w", err)
+		}
+		resourceVerifier, err = e.Client.FetchResourceVerifier()
+		if err != nil {
+			return fmt.Errorf("load scripts/verify-resources.sh: %w", err)
 		}
 	} else {
 		bundle, err = os.ReadFile(e.Paths.ComposeFile())
@@ -162,6 +169,7 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 	if err := secrets.WriteComposeEnvFiles(e.Paths, sec, e.Config.EffectiveDomains(), templateNames, fetchTemplate); err != nil {
 		return err
 	}
+	e.warnLegacyCPUSettings()
 	if err := e.abortIfInterrupted(opt, plan, "", "PREPARE"); err != nil {
 		return err
 	}
@@ -180,6 +188,9 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 			return err
 		}
 		if err := compose.WriteWorkerPoolsNext(e.Paths, workerPools); err != nil {
+			return err
+		}
+		if err := compose.WriteResourceVerifierNext(e.Paths, resourceVerifier); err != nil {
 			return err
 		}
 		if err := compose.RefreshOverlays(e.Paths, e.Client.FetchComposeFile); err != nil {
@@ -329,6 +340,9 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 			if err := compose.PromoteWorkerPools(e.Paths); err != nil {
 				return err
 			}
+			if err := compose.PromoteResourceVerifier(e.Paths); err != nil {
+				return err
+			}
 			e.syncLogging(e.Paths.ComposeFile())
 			e.syncLimits(e.Paths.ComposeFile())
 		}
@@ -440,6 +454,29 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 		}
 		return nil
 	})
+}
+
+func (e *Engine) warnLegacyCPUSettings() {
+	body, err := os.ReadFile(e.Paths.EnvCompose())
+	if err != nil {
+		return
+	}
+	legacy := map[string]bool{
+		"QABAS_POSTGRES_CPU_LIMIT": true, "QABAS_REDIS_CPU_LIMIT": true,
+		"QABAS_MINIO_CPU_LIMIT": true, "QABAS_API_CPU_LIMIT": true,
+		"QABAS_POSTGRES_CPUS": true, "QABAS_API_CPUS": true,
+		"QABAS_GATEWAY_CPUS": true,
+	}
+	var found []string
+	for key, value := range nodestack.ParseEnv(body) {
+		if legacy[key] && strings.TrimSpace(value) != "" {
+			found = append(found, key)
+		}
+	}
+	if len(found) > 0 && e.Out != nil {
+		sort.Strings(found)
+		e.Out.Warnf("deprecated CPU quota settings are ignored by the current Compose policy: %s; remove them and use QABAS_CPU_SHARES_* scheduling weights or documented auxiliary *_CPU_LIMIT settings", strings.Join(found, ", "))
+	}
 }
 
 func (e *Engine) ensureTelemetryNetwork(env []string) {
@@ -607,6 +644,7 @@ func (e *Engine) recordAborted(opt Options, plan *Plan, backupID, afterPhase str
 
 	// Drop staged compose so the next deploy starts clean; live compose is untouched.
 	_ = os.Remove(e.Paths.ComposeFileNext())
+	_ = os.Remove(e.Paths.ResourceVerifierFileNext())
 
 	e.State.TargetRelease = plan.To
 	e.State.LastError = msg

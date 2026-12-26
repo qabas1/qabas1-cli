@@ -85,6 +85,24 @@ func TestListAndLatest(t *testing.T) {
 	}
 }
 
+func TestFetchResourceVerifierOptionalForOlderDeployRef(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/scripts/verify-resources.sh") {
+			http.NotFound(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	client := release.New("qabas1/qabas1-deploy", "old-ref")
+	client.HTTP = server.Client()
+	client.RawBase = server.URL
+	raw, err := client.FetchResourceVerifier()
+	if err != nil || len(raw) != 0 {
+		t.Fatalf("missing verifier should be optional for old refs, got %q, %v", raw, err)
+	}
+}
+
 func TestFetchOptionalComposeFile(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/qabas1/qabas1-deploy/main/compose/secrets.yaml" {

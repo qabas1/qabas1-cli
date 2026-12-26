@@ -123,6 +123,15 @@ func WriteWorkerPoolsNext(p paths.Paths, raw []byte) error {
 	return os.WriteFile(p.WorkerPoolsFileNext(), raw, 0o644)
 }
 
+// WriteResourceVerifierNext stages the deployment-owned diagnostics script.
+// An empty marker removes it when the target deploy ref predates the utility.
+func WriteResourceVerifierNext(p paths.Paths, raw []byte) error {
+	if err := os.MkdirAll(p.ComposeDir(), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p.ResourceVerifierFileNext(), raw, 0o755)
+}
+
 // RefreshOverlays re-fetches the DR overlays this node applies (compose dir "overlays"
 // file) so they stay on the same release as compose.yaml. A fetch failure keeps the
 // existing overlay; a missing overlay that cannot be fetched is an error.
@@ -174,6 +183,25 @@ func PromoteWorkerPools(p paths.Paths) error {
 		return os.Remove(next)
 	}
 	return os.Rename(next, p.WorkerPoolsFile())
+}
+
+// PromoteResourceVerifier installs the staged utility after the Compose switch.
+func PromoteResourceVerifier(p paths.Paths) error {
+	next := p.ResourceVerifierFileNext()
+	raw, err := os.ReadFile(next)
+	if err != nil {
+		return fmt.Errorf("staged resource verifier missing: %w", err)
+	}
+	if len(raw) == 0 {
+		if err := os.Remove(p.ResourceVerifierFile()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return os.Remove(next)
+	}
+	if err := os.Chmod(next, 0o755); err != nil {
+		return err
+	}
+	return os.Rename(next, p.ResourceVerifierFile())
 }
 
 func SaveReleaseCopy(p paths.Paths, rel *manifest.Release) error {

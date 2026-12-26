@@ -361,9 +361,9 @@ and its own logs rotate (20 MiB x 3). Alloy masks passwords, URI credentials,
 bearer/basic tokens, JWTs and GitHub tokens before lines reach Loki; OTLP trace
 attributes are also scrubbed before export. Retention defaults are Loki 7d,
 Prometheus 15d, and Tempo 168h; configure `QABAS_LOGS_RETENTION`,
-`QABAS_METRICS_RETENTION`, and `QABAS_TRACES_RETENTION`. CPU and memory limits
-for Alloy, Prometheus, and Tempo can be set with `QABAS_*_CPU_LIMIT` and
-`QABAS_*_MEMORY_LIMIT` variables.
+`QABAS_METRICS_RETENTION`, and `QABAS_TRACES_RETENTION`. Auxiliary CPU caps and
+memory limits can be set with `QABAS_*_CPU_LIMIT` and `QABAS_*_MEMORY_LIMIT`
+variables. CPU shares are relative scheduling weights, not reservations.
 
 ```bash
 qabas logs ui up              # Dozzle at http://127.0.0.1:9999 (login required)
@@ -388,6 +388,13 @@ dashboards. `qabas logs ui verify` emits only synthetic data marked
 it is retained under the normal policies and is not production telemetry.
 Application integration conventions and required downstream changes are in
 [`docs/observability-contract.md`](docs/observability-contract.md).
+
+Read-only host and container resource diagnostics use the deploy-owned
+verifier: `qabas resources`, `qabas resources --watch`, `qabas resources
+policy`, and `qabas resources verify --json`. See
+[`docs/resource-diagnostics.md`](docs/resource-diagnostics.md) for options,
+configuration, the versioned JSON fields, migration guidance, and rollout
+checks.
 
 `qabas uninstall` only uninstalls the CLI package (`apt remove qabas` on
 Debian/Ubuntu). It does not stop or delete the QabasOne system.

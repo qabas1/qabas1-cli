@@ -5,8 +5,14 @@ x-logging: &logging
     max-size: "20m"
     max-file: "3"
 
+x-cpu-auxiliary: &cpu-auxiliary
+  cpu_shares: ${QABAS_CPU_SHARES_AUXILIARY:-256}
+  labels:
+    com.qabas.resource.tier: auxiliary
+
 services:
   loki:
+    <<: *cpu-auxiliary
     image: ghcr.io/qabas1/vendor/grafana/loki:3.4.2
     container_name: qabas1-loki
     restart: unless-stopped
@@ -21,6 +27,7 @@ services:
       - /tmp
     pids_limit: 512
     mem_limit: 1g
+    cpus: ${QABAS_LOKI_CPU_LIMIT:-1.5}
     command: ["-config.file=/etc/loki/local-config.yaml", "-config.expand-env=true"]
     environment:
       QABAS_LOGS_RETENTION: ${QABAS_LOGS_RETENTION:-7d}
@@ -40,6 +47,7 @@ services:
       start_period: 30s
 
   prometheus:
+    <<: *cpu-auxiliary
     image: ghcr.io/qabas1/vendor/prometheus/prometheus:v3.2.1
     container_name: qabas1-prometheus
     restart: unless-stopped
@@ -53,7 +61,7 @@ services:
       - /tmp
     pids_limit: 256
     mem_limit: ${QABAS_PROMETHEUS_MEMORY_LIMIT:-384m}
-    cpus: ${QABAS_PROMETHEUS_CPU_LIMIT:-0.50}
+    cpus: ${QABAS_PROMETHEUS_CPU_LIMIT:-1.0}
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -75,6 +83,7 @@ services:
       start_period: 30s
 
   tempo:
+    <<: *cpu-auxiliary
     image: ghcr.io/qabas1/vendor/grafana/tempo:2.7.2
     container_name: qabas1-tempo
     restart: unless-stopped
@@ -88,7 +97,7 @@ services:
       - /tmp
     pids_limit: 256
     mem_limit: ${QABAS_TEMPO_MEMORY_LIMIT:-384m}
-    cpus: ${QABAS_TEMPO_CPU_LIMIT:-0.50}
+    cpus: ${QABAS_TEMPO_CPU_LIMIT:-1.0}
     command:
       - -config.file=/etc/tempo/tempo.yaml
       - -config.expand-env=true
@@ -110,6 +119,7 @@ services:
       start_period: 30s
 
   alloy:
+    <<: *cpu-auxiliary
     image: ghcr.io/qabas1/vendor/grafana/alloy:v1.7.5
     container_name: qabas1-alloy
     restart: unless-stopped
@@ -161,6 +171,7 @@ services:
       start_period: 30s
 
   grafana:
+    <<: *cpu-auxiliary
     image: ghcr.io/qabas1/vendor/grafana/grafana:11.5.2
     container_name: qabas1-grafana
     restart: unless-stopped
@@ -175,6 +186,7 @@ services:
       - /tmp
     pids_limit: 256
     mem_limit: 512m
+    cpus: ${QABAS_GRAFANA_CPU_LIMIT:-1.0}
     environment:
       GF_SECURITY_ADMIN_USER: ${QABAS_GRAFANA_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${QABAS_GRAFANA_PASSWORD:?set QABAS_GRAFANA_PASSWORD}
@@ -215,6 +227,7 @@ services:
       start_period: 30s
 
   telemetry-smoke:
+    <<: *cpu-auxiliary
     image: ghcr.io/qabas1/vendor/curlimages/curl:8.12.1
     profiles:
       - smoke
@@ -229,7 +242,6 @@ services:
       - /tmp
     pids_limit: 64
     mem_limit: 64m
-    cpus: 0.25
     environment:
       GRAFANA_USER: ${QABAS_GRAFANA_USER:-admin}
       GRAFANA_PASSWORD: ${QABAS_GRAFANA_PASSWORD:?set QABAS_GRAFANA_PASSWORD}
