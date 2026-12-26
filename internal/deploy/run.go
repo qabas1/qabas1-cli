@@ -80,6 +80,13 @@ func (e *Engine) RunPlan(opt Options, plan *Plan, backupFn func() (string, error
 		if err != nil {
 			return fmt.Errorf("load compose/compose.yaml: %w", err)
 		}
+		workerPools, err = os.ReadFile(e.Paths.WorkerPoolsFile())
+		if os.IsNotExist(err) {
+			workerPools, err = nil, nil
+		}
+		if err != nil {
+			return fmt.Errorf("load compose/worker-pools.yaml: %w", err)
+		}
 	}
 	if len(workerPools) > 0 {
 		if _, err := compose.ParseWorkerPools(workerPools); err != nil {
