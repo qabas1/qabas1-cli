@@ -241,8 +241,8 @@ func createStaged(p paths.Paths, rt *compose.Runtime, vpg *Client, st state.Stat
 	return meta, nil
 }
 
-// backupPostgresWithRetry handles postgres being restarted by Docker while a
-// large dump is in progress. Retry once after bringing the service back up.
+// backupPostgresWithRetry handles a transient interruption while a large dump
+// is in progress. Retry once against the already prepared PostgreSQL service.
 // VPG writes each attempt to its own output directory, so a partial failed
 // attempt cannot be mistaken for a complete backup.
 func backupPostgresWithRetry(p paths.Paths, rt *compose.Runtime, env []string, vpg *Client, opts BackupOpts) error {
@@ -250,9 +250,8 @@ func backupPostgresWithRetry(p paths.Paths, rt *compose.Runtime, env []string, v
 		return nil
 	} else {
 		firstErr := err
-		if prepErr := ensurePostgresForBackup(p, rt, env); prepErr != nil {
-			return errors.Join(firstErr, fmt.Errorf("postgres restart retry: %w", prepErr))
-		}
+		// The caller already prepared postgres. Do not use Compose start as a
+		// readiness probe: start may send a signal to a running container.
 		// Do not let a partial artifact from the failed attempt collide with VPG's
 		// output discovery on retry.
 		entries, readErr := os.ReadDir(opts.OutputDir)

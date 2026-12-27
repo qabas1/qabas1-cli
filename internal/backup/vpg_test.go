@@ -332,8 +332,8 @@ func TestBackupRetriesAfterPostgresRestart(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("backup calls = %d, want 2", calls)
 	}
-	if starts < 4 {
-		t.Fatalf("compose create/start calls = %d, want initial preparation plus retry", starts)
+	if starts != 2 {
+		t.Fatalf("compose create/start calls = %d, want one preparation", starts)
 	}
 	if meta.Database.File == "" {
 		t.Fatal("backup metadata has no database artifact")
