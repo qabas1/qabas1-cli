@@ -2,6 +2,7 @@ package backup
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -177,7 +178,7 @@ func createStaged(p paths.Paths, rt *compose.Runtime, vpg *Client, st state.Stat
 		if err := ensureSecureDir(pgDir); err != nil {
 			return nil, err
 		}
-		if err := vpg.Backup(BackupOpts{
+		backupOpts := BackupOpts{
 			OutputDir:            pgDir,
 			Container:            target.Container,
 			Username:             target.Username,
@@ -185,7 +186,8 @@ func createStaged(p paths.Paths, rt *compose.Runtime, vpg *Client, st state.Stat
 			MaintenanceDB:        target.MaintenanceDB,
 			Archive:              true,
 			IncludeRolePasswords: true,
-		}); err != nil {
+		}
+		if err := backupPostgresWithRetry(p, rt, env, vpg, backupOpts); err != nil {
 			return nil, err
 		}
 		// vpg may write absolute paths into *.tar.gz.sha256 while output lives
@@ -237,6 +239,36 @@ func createStaged(p paths.Paths, rt *compose.Runtime, vpg *Client, st state.Stat
 	}
 	cleanup = false
 	return meta, nil
+}
+
+// backupPostgresWithRetry handles postgres being restarted by Docker while a
+// large dump is in progress. Retry once after bringing the service back up.
+// VPG writes each attempt to its own output directory, so a partial failed
+// attempt cannot be mistaken for a complete backup.
+func backupPostgresWithRetry(p paths.Paths, rt *compose.Runtime, env []string, vpg *Client, opts BackupOpts) error {
+	if err := vpg.Backup(opts); err == nil {
+		return nil
+	} else {
+		firstErr := err
+		if prepErr := ensurePostgresForBackup(p, rt, env); prepErr != nil {
+			return errors.Join(firstErr, fmt.Errorf("postgres restart retry: %w", prepErr))
+		}
+		// Do not let a partial artifact from the failed attempt collide with VPG's
+		// output discovery on retry.
+		entries, readErr := os.ReadDir(opts.OutputDir)
+		if readErr != nil {
+			return errors.Join(firstErr, fmt.Errorf("prepare retry output: %w", readErr))
+		}
+		for _, entry := range entries {
+			if err := os.RemoveAll(filepath.Join(opts.OutputDir, entry.Name())); err != nil {
+				return errors.Join(firstErr, fmt.Errorf("clean retry output: %w", err))
+			}
+		}
+		if retryErr := vpg.Backup(opts); retryErr != nil {
+			return errors.Join(firstErr, fmt.Errorf("retry after postgres restart: %w", retryErr))
+		}
+		return nil
+	}
 }
 
 // SweepPartials removes orphan *.partial backup directories older than maxAge.

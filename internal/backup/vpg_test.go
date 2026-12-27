@@ -279,6 +279,67 @@ func TestCreateWithVPGWritesMeta(t *testing.T) {
 	}
 }
 
+func TestBackupRetriesAfterPostgresRestart(t *testing.T) {
+	root := t.TempDir()
+	p := paths.Paths{ConfigDir: filepath.Join(root, "etc"), StateDir: filepath.Join(root, "lib")}
+	if err := os.MkdirAll(p.ConfigDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(p.Backups(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.SecretsFile(), []byte("POSTGRES_PASSWORD=secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.EnvCompose(), []byte("POSTGRES_USER=qabasone\nPOSTGRES_DB=qabasone\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	calls := 0
+	vpg := fakeVPGClient(t, nil)
+	vpg.RunIO = func(name string, args []string, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		if len(args) == 0 || args[0] != "backup" {
+			return nil
+		}
+		calls++
+		if calls == 1 {
+			_, _ = io.WriteString(stderr, "FATAL: terminating connection due to administrator command")
+			return os.ErrInvalid
+		}
+		cluster := filepath.Join(args[1], "postgres_cluster_retry")
+		if err := os.MkdirAll(cluster, 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(cluster, "BACKUP_COMPLETE"), []byte("ok\n"), 0o600)
+	}
+
+	var starts int
+	rt := &compose.Runtime{
+		LookPath: func(string) (string, error) { return "/usr/bin/docker", nil },
+		Run: func(name string, args []string, env []string, stdout, stderr *bytes.Buffer) error {
+			joined := strings.Join(args, " ")
+			if strings.Contains(joined, "create postgres") || strings.Contains(joined, "start postgres") {
+				starts++
+				return nil
+			}
+			return os.ErrNotExist
+		},
+	}
+	meta, err := backup.CreateWith(p, rt, vpg, state.State{CurrentRelease: "1.2.3"}, nil, true, false, "retry", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("backup calls = %d, want 2", calls)
+	}
+	if starts < 4 {
+		t.Fatalf("compose create/start calls = %d, want initial preparation plus retry", starts)
+	}
+	if meta.Database.File == "" {
+		t.Fatal("backup metadata has no database artifact")
+	}
+}
+
 func testingOnUnix() bool {
 	return os.PathSeparator == '/'
 }
