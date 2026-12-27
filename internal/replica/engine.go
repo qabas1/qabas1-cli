@@ -10,6 +10,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/qabas1/qabas1-cli/internal/cluster"
@@ -51,7 +52,8 @@ type Engine struct {
 	// ProbeTCP reports whether host:port accepts TCP (closed-port verification).
 	ProbeTCP func(ctx context.Context, addr string) bool
 
-	conns map[string]nodeexec.Executor
+	connsMu sync.Mutex
+	conns   map[string]nodeexec.Executor
 }
 
 func (e *Engine) logf(format string, args ...any) {
@@ -76,6 +78,8 @@ func (e *Engine) now() time.Time {
 
 // Exec returns a cached executor for node name.
 func (e *Engine) Exec(ctx context.Context, name string) (nodeexec.Executor, error) {
+	e.connsMu.Lock()
+	defer e.connsMu.Unlock()
 	if x, ok := e.conns[name]; ok {
 		return x, nil
 	}
@@ -97,6 +101,8 @@ func (e *Engine) Exec(ctx context.Context, name string) (nodeexec.Executor, erro
 // Reconnect drops the cached connection to name; the next Exec dials again (after a
 // reboot, or when the node's SSH address or keys changed).
 func (e *Engine) Reconnect(name string) {
+	e.connsMu.Lock()
+	defer e.connsMu.Unlock()
 	if x, ok := e.conns[name]; ok {
 		_ = x.Close()
 		delete(e.conns, name)
@@ -105,6 +111,8 @@ func (e *Engine) Reconnect(name string) {
 
 // Close releases every open connection.
 func (e *Engine) Close() {
+	e.connsMu.Lock()
+	defer e.connsMu.Unlock()
 	for _, x := range e.conns {
 		_ = x.Close()
 	}

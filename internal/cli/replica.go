@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	installer "github.com/qabas1/qabas1-cli/install"
@@ -680,6 +681,7 @@ func newReplicaVerifyCmd(f *flags) *cobra.Command {
 
 func newReplicaSyncCmd(f *flags) *cobra.Command {
 	var all, restart bool
+	var parallel int
 	var service string
 	cmd := &cobra.Command{
 		Use:   "sync [name]",
@@ -717,24 +719,32 @@ Replicas never run migrations; schema changes arrive through WAL.`,
 				for _, err := range re.PruneInvites(cmd.Context()) {
 					e.Out.Warnf("%v\n", err)
 				}
-				return syncReplicas(cmd.Context(), e, re, args, restart, service)
+				return syncReplicas(cmd.Context(), e, re, args, restart, service, parallel)
 			})
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "sync every replica")
 	cmd.Flags().BoolVar(&restart, "restart", false, "pull images and recreate the replica stack")
+	cmd.Flags().IntVar(&parallel, "parallel", 4, "maximum replicas to sync at once with --all")
 	cmd.Flags().StringVar(&service, "service", "", "restart only app, dash, or siraj")
 	return cmd
 }
 
-func syncReplicas(ctx context.Context, e *env, re *replica.Engine, names []string, restart bool, service ...string) error {
+func syncReplicas(ctx context.Context, e *env, re *replica.Engine, names []string, restart bool, service string, parallel ...int) error {
 	opt := replica.SyncOptions{Restart: restart}
-	if len(service) > 0 {
-		opt.Service = service[0]
-	}
+	opt.Service = service
 	results := map[string]error{}
 	if len(names) == 0 {
-		results = re.SyncAll(ctx, opt)
+		concurrency := 4
+		if len(parallel) > 0 {
+			concurrency = parallel[0]
+		}
+		var mu sync.Mutex
+		results = re.SyncAllParallel(ctx, opt, concurrency, func(name, status string) {
+			mu.Lock()
+			e.Out.Printf("  %-20s %s\n", name, status)
+			mu.Unlock()
+		})
 	} else {
 		results[names[0]] = re.Sync(ctx, names[0], opt)
 	}

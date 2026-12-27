@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/qabas1/qabas1-cli/internal/cluster"
@@ -99,14 +100,91 @@ func (e *Engine) Status(ctx context.Context, only ...string) []NodeStatus {
 // SyncOptions tunes Sync.
 type SyncOptions struct {
 	// Restart pulls images and recreates the stack (release propagation).
-	Restart bool
-	Service string
+	Restart  bool
+	Service  string
+	Progress func(string)
+}
+
+// SyncAllParallel runs independent standbys concurrently. Each worker gets a
+// shallow engine copy with a private SSH connection cache, because the parent
+// engine cache is intentionally not safe for concurrent use.
+func (e *Engine) SyncAllParallel(ctx context.Context, opt SyncOptions, concurrency int, progress func(string, string)) map[string]error {
+	nodes := e.Cluster.Standbys()
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	if concurrency > len(nodes) {
+		concurrency = len(nodes)
+	}
+	results := make(map[string]error, len(nodes))
+	if concurrency == 0 {
+		return results
+	}
+	jobs := make(chan cluster.Node)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for i := 0; i < concurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for n := range jobs {
+				if st, _ := LoadState(e.Paths, n.Name); pendingInvite(st) {
+					mu.Lock()
+					results[n.Name] = fmt.Errorf("invite pending; skipped")
+					mu.Unlock()
+					if progress != nil {
+						progress(n.Name, "skipped (invite pending)")
+					}
+					continue
+				}
+				if progress != nil {
+					progress(n.Name, "syncing")
+				}
+				worker := &Engine{
+					Paths: e.Paths, Cluster: e.Cluster, Self: e.Self, Connect: e.Connect,
+					Fetch: e.Fetch, Images: e.Images, CLI: e.CLI, Registry: e.Registry,
+					GitHubToken: e.GitHubToken, KeyCheck: e.KeyCheck, Log: e.Log,
+					Progress: e.Progress, ComposeStream: e.ComposeStream, Now: e.Now,
+					ProbeTCP: e.ProbeTCP,
+				}
+				workerOpt := opt
+				workerOpt.Progress = func(stage string) {
+					if progress != nil {
+						progress(n.Name, stage)
+					}
+				}
+				err := worker.Sync(ctx, n.Name, workerOpt)
+				worker.Close()
+				mu.Lock()
+				results[n.Name] = err
+				mu.Unlock()
+				if progress != nil {
+					status := "done"
+					if err != nil {
+						status = "failed"
+					}
+					progress(n.Name, status)
+				}
+			}
+		}()
+	}
+	for _, n := range nodes {
+		jobs <- n
+	}
+	close(jobs)
+	wg.Wait()
+	return results
 }
 
 // Sync re-materializes a standby's stack files (compose bundle, env, pins, registry,
 // pg_hba, WireGuard) and optionally pulls + recreates it on the writer's release.
 // migrate never runs on a standby: schema arrives through WAL.
 func (e *Engine) Sync(ctx context.Context, name string, opt SyncOptions) error {
+	step := func(s string) {
+		if opt.Progress != nil {
+			opt.Progress(s)
+		}
+	}
 	n := e.Cluster.Node(name)
 	if n == nil {
 		return fmt.Errorf("node %q is not registered", name)
@@ -115,28 +193,35 @@ func (e *Engine) Sync(ctx context.Context, name string, opt SyncOptions) error {
 		return fmt.Errorf("%s is the writer; use `qabas deploy` there", name)
 	}
 	ro := StackOptions{Profile: nodestack.ProfileReplicaRO}
+	step("configuring")
 	if err := e.ConfigureNode(ctx, name, ro); err != nil {
 		return err
 	}
+	step("applying WireGuard")
 	if err := e.ApplyWG(ctx, name); err != nil {
 		return err
 	}
 	if !opt.Restart {
+		step("configured")
 		return nil
 	}
 	if opt.Service != "" {
 		if opt.Service != "app" && opt.Service != "dash" && opt.Service != "siraj" {
 			return fmt.Errorf("unsupported scoped replica service %q", opt.Service)
 		}
+		step("pulling " + opt.Service)
 		if _, err := e.Compose(ctx, name, ro, "pull --quiet "+opt.Service); err != nil {
 			return err
 		}
+		step("starting " + opt.Service)
 		_, err := e.Compose(ctx, name, ro, "up -d --no-deps --wait --wait-timeout 180 "+opt.Service)
 		return err
 	}
+	step("pulling images")
 	if _, err := e.Compose(ctx, name, ro, "pull --quiet"); err != nil {
 		return err
 	}
+	step("starting stack")
 	return e.StartStack(ctx, name, ro)
 }
 
