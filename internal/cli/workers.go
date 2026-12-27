@@ -127,7 +127,13 @@ func newWorkersControlCmd(f *flags, action string) *cobra.Command {
 			if !ok {
 				return exitcode.New(exitcode.InvalidInput, "unknown worker pool %q", args[0])
 			}
-			return runServiceControl(f, serviceControl{action: action, service: pool.Service})
+			return runServiceControl(f, serviceControl{
+				action: action, service: pool.Service,
+				// `compose start` reuses a stopped container's old network ID. If a
+				// deploy recreated the network, that container cannot start; `up`
+				// reconciles it against the current Compose network instead.
+				reconcileStart: action == "start",
+			})
 		},
 	}
 }

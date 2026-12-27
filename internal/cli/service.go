@@ -112,10 +112,11 @@ func serviceCommand(f *flags, action, short, example string) *cobra.Command {
 }
 
 type serviceControl struct {
-	action  string
-	service string
-	detach  bool
-	build   bool
+	action         string
+	service        string
+	detach         bool
+	build          bool
+	reconcileStart bool
 }
 
 func serviceArg(args []string) (string, error) {
@@ -196,7 +197,13 @@ func runServiceControl(f *flags, opt serviceControl) error {
 				return err
 			}
 		case "start":
-			if err := rt.Start(e.Paths, env, opt.service); err != nil {
+			var err error
+			if opt.reconcileStart {
+				err = rt.UpService(e.Paths, env, opt.service, false, true)
+			} else {
+				err = rt.Start(e.Paths, env, opt.service)
+			}
+			if err != nil {
 				return err
 			}
 		case "stop":
