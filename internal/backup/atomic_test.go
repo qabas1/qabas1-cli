@@ -54,7 +54,7 @@ func TestCreateFailureRemovesStaging(t *testing.T) {
 		LookPath: func(string) (string, error) { return "/usr/bin/docker", nil },
 		Run: func(name string, args []string, env []string, stdout, stderr *bytes.Buffer) error {
 			joined := strings.Join(args, " ")
-			if strings.Contains(joined, " create ") || strings.Contains(joined, " start ") {
+			if strings.Contains(joined, "up -d") && strings.HasSuffix(joined, " postgres") {
 				return nil
 			}
 			return os.ErrNotExist
@@ -105,7 +105,7 @@ func TestCreateSuccessPromotesOutOfPartial(t *testing.T) {
 		LookPath: func(string) (string, error) { return "/usr/bin/docker", nil },
 		Run: func(name string, args []string, env []string, stdout, stderr *bytes.Buffer) error {
 			joined := strings.Join(args, " ")
-			if strings.Contains(joined, " create ") || strings.Contains(joined, " start ") {
+			if strings.Contains(joined, "up -d") && strings.HasSuffix(joined, " postgres") {
 				return nil
 			}
 			return os.ErrNotExist

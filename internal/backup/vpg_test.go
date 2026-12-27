@@ -237,9 +237,8 @@ func TestCreateWithVPGWritesMeta(t *testing.T) {
 		LookPath: func(string) (string, error) { return "/usr/bin/docker", nil },
 		Run: func(name string, args []string, env []string, stdout, stderr *bytes.Buffer) error {
 			joined := strings.Join(args, " ")
-			// Allow compose create/start used to prepare postgres when stack is down.
-			if strings.Contains(joined, " create ") || strings.HasSuffix(joined, " create postgres") ||
-				strings.Contains(joined, " start ") || strings.HasSuffix(joined, " start postgres") {
+			// Allow compose up --wait used to prepare postgres for VPG.
+			if strings.Contains(joined, "up -d") && strings.HasSuffix(joined, " postgres") {
 				return nil
 			}
 			// ServiceStatus / ps would fail; Create falls back to default container.
@@ -318,7 +317,7 @@ func TestBackupRetriesAfterPostgresRestart(t *testing.T) {
 		LookPath: func(string) (string, error) { return "/usr/bin/docker", nil },
 		Run: func(name string, args []string, env []string, stdout, stderr *bytes.Buffer) error {
 			joined := strings.Join(args, " ")
-			if strings.Contains(joined, "create postgres") || strings.Contains(joined, "start postgres") {
+			if strings.Contains(joined, "up -d") && strings.HasSuffix(joined, " postgres") {
 				starts++
 				return nil
 			}
@@ -333,7 +332,7 @@ func TestBackupRetriesAfterPostgresRestart(t *testing.T) {
 		t.Fatalf("backup calls = %d, want 2", calls)
 	}
 	if starts != 2 {
-		t.Fatalf("compose create/start calls = %d, want one preparation", starts)
+		t.Fatalf("compose up/wait calls = %d, want initial preparation plus retry readiness", starts)
 	}
 	if meta.Database.File == "" {
 		t.Fatal("backup metadata has no database artifact")

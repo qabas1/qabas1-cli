@@ -242,7 +242,7 @@ func createStaged(p paths.Paths, rt *compose.Runtime, vpg *Client, st state.Stat
 }
 
 // backupPostgresWithRetry handles a transient interruption while a large dump
-// is in progress. Retry once against the already prepared PostgreSQL service.
+// is in progress. Reconcile and wait for PostgreSQL health before one retry.
 // VPG writes each attempt to its own output directory, so a partial failed
 // attempt cannot be mistaken for a complete backup.
 func backupPostgresWithRetry(p paths.Paths, rt *compose.Runtime, env []string, vpg *Client, opts BackupOpts) error {
@@ -250,8 +250,9 @@ func backupPostgresWithRetry(p paths.Paths, rt *compose.Runtime, env []string, v
 		return nil
 	} else {
 		firstErr := err
-		// The caller already prepared postgres. Do not use Compose start as a
-		// readiness probe: start may send a signal to a running container.
+		if prepErr := ensurePostgresForBackup(p, rt, env); prepErr != nil {
+			return errors.Join(firstErr, fmt.Errorf("postgres readiness retry: %w", prepErr))
+		}
 		// Do not let a partial artifact from the failed attempt collide with VPG's
 		// output discovery on retry.
 		entries, readErr := os.ReadDir(opts.OutputDir)
@@ -587,19 +588,15 @@ func hasJSReportVolume(rt *compose.Runtime, env []string) bool {
 	return err == nil
 }
 
-// ensurePostgresForBackup recreates and starts postgres when containers were
-// removed (compose down) but volumes remain. vpg requires a running container.
+// ensurePostgresForBackup reconciles postgres and waits for its Compose
+// healthcheck. VPG requires a running, initialized server, not just a started
+// container process.
 func ensurePostgresForBackup(p paths.Paths, rt *compose.Runtime, env []string) error {
 	if rt == nil {
 		return nil
 	}
-	// create is idempotent when the container already exists; start is a no-op
-	// when already running. Covers: down (no container), stop (exited), running.
-	if err := rt.EnsureServiceCreated(p, env, "postgres"); err != nil {
-		return exitcode.New(exitcode.BackupRestore, "prepare postgres for backup: %v", err)
-	}
-	if err := rt.Start(p, env, "postgres"); err != nil {
-		return exitcode.New(exitcode.BackupRestore, "start postgres for backup: %v", err)
+	if err := rt.UpService(p, env, "postgres", false, true); err != nil {
+		return exitcode.New(exitcode.BackupRestore, "start postgres and wait for health before backup: %v", err)
 	}
 	return nil
 }
