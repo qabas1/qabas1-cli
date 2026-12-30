@@ -33,6 +33,14 @@ type StackOptions struct {
 // compose bundle + overlays, env files, node identity, image pins, pg_hba/TLS, registry
 // and shared secrets. It never starts or stops containers.
 func (e *Engine) ConfigureNode(ctx context.Context, name string, opt StackOptions) error {
+	if e.Cluster.LeaseMode == cluster.LeaseModeFixedWriter {
+		if name != e.Self || opt.Profile != nodestack.ProfilePrimary {
+			return fmt.Errorf("fixed-writer standby configuration must use the separately provisioned read-only overlay")
+		}
+		if err := e.Cluster.VerifyFixedWriterCredential(e.Paths, name); err != nil {
+			return err
+		}
+	}
 	n := e.Cluster.Node(name)
 	if n == nil {
 		return fmt.Errorf("node %q is not registered", name)

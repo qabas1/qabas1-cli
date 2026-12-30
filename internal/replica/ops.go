@@ -180,6 +180,9 @@ func (e *Engine) SyncAllParallel(ctx context.Context, opt SyncOptions, concurren
 // pg_hba, WireGuard) and optionally pulls + recreates it on the writer's release.
 // migrate never runs on a standby: schema arrives through WAL.
 func (e *Engine) Sync(ctx context.Context, name string, opt SyncOptions) error {
+	if err := e.Cluster.RefuseWriterTransition(); err != nil {
+		return fmt.Errorf("fixed-writer replicas require separately provisioned standby credentials and overlays: %w", err)
+	}
 	step := func(s string) {
 		if opt.Progress != nil {
 			opt.Progress(s)

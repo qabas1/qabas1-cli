@@ -58,28 +58,30 @@ type Reach struct {
 
 // Facts is everything `qabas dr status` knows. It never acts.
 type Facts struct {
-	At               time.Time            `json:"at"`
-	Self             string               `json:"self"`
-	Writer           string               `json:"writer"`
-	Epoch            int64                `json:"epoch"`
-	WriterReachable  bool                 `json:"writerReachable"`
-	WriterSeenBy     []string             `json:"writerSeenBy,omitempty"`
-	WriterStatus     WriterStatus         `json:"writerStatus"`
-	LeaseLocalOnly   bool                 `json:"leaseLocalOnly"`
-	LeaseMode        string               `json:"leaseMode"`
-	WitnessCount     int                  `json:"witnessCount"`
-	Lease            lease.Record         `json:"lease"`
-	LeaseVotes       []lease.Vote         `json:"leaseVotes,omitempty"`
-	LeaseValidQuorum bool                 `json:"leaseValidAtQuorum"`
-	LeaseHolder      string               `json:"leaseHolder,omitempty"`
-	Nodes            []replica.NodeStatus `json:"nodes"`
-	Reachability     []Reach              `json:"reachability"`
-	Candidates       []Candidate          `json:"candidates"`
-	Verdict          string               `json:"verdict"`
-	VerdictCode      string               `json:"verdictCode"`
-	ReadinessCode    string               `json:"readinessCode"`
-	Readiness        string               `json:"readiness"`
-	Paths            []replica.PathCheck  `json:"paths,omitempty"`
+	At                     time.Time            `json:"at"`
+	Self                   string               `json:"self"`
+	Writer                 string               `json:"writer"`
+	Epoch                  int64                `json:"epoch"`
+	WriterReachable        bool                 `json:"writerReachable"`
+	WriterSeenBy           []string             `json:"writerSeenBy,omitempty"`
+	WriterStatus           WriterStatus         `json:"writerStatus"`
+	LeaseLocalOnly         bool                 `json:"leaseLocalOnly"`
+	LeaseMode              string               `json:"leaseMode"`
+	FixedWriter            string               `json:"fixedWriter,omitempty"`
+	WriterPolicyViolations []string             `json:"writerPolicyViolations,omitempty"`
+	WitnessCount           int                  `json:"witnessCount"`
+	Lease                  lease.Record         `json:"lease"`
+	LeaseVotes             []lease.Vote         `json:"leaseVotes,omitempty"`
+	LeaseValidQuorum       bool                 `json:"leaseValidAtQuorum"`
+	LeaseHolder            string               `json:"leaseHolder,omitempty"`
+	Nodes                  []replica.NodeStatus `json:"nodes"`
+	Reachability           []Reach              `json:"reachability"`
+	Candidates             []Candidate          `json:"candidates"`
+	Verdict                string               `json:"verdict"`
+	VerdictCode            string               `json:"verdictCode"`
+	ReadinessCode          string               `json:"readinessCode"`
+	Readiness              string               `json:"readiness"`
+	Paths                  []replica.PathCheck  `json:"paths,omitempty"`
 }
 
 // Candidate is a promotable standby with the facts that rank it.
@@ -110,6 +112,14 @@ func (e *Engine) Status(ctx context.Context) Facts {
 		}
 	}
 	f.Nodes = e.Engine.Status(ctx)
+	if e.Cluster.FixedWriter != nil {
+		f.FixedWriter = e.Cluster.FixedWriter.Node
+		for _, n := range f.Nodes {
+			if n.Name != f.FixedWriter && n.Postgres != nil && !n.Postgres.InRecovery {
+				f.WriterPolicyViolations = append(f.WriterPolicyViolations, n.Name+" PostgreSQL is outside recovery")
+			}
+		}
+	}
 	for _, n := range f.Nodes {
 		if n.Name == f.Writer && n.Postgres != nil && !n.Postgres.InRecovery {
 			f.WriterReachable = true
@@ -123,13 +133,14 @@ func (e *Engine) Status(ctx context.Context) Facts {
 	}
 	f.WitnessCount = len(e.Witnesses)
 	f.LeaseLocalOnly = e.Cluster.LeaseMode == cluster.LeaseModeLocalOnly
-	if !f.LeaseLocalOnly {
+	if !f.LeaseLocalOnly && f.FixedWriter == "" {
 		f.Lease, f.LeaseVotes = lease.Observe(ctx, e.Witnesses, f.At)
 		f.LeaseValidQuorum, f.LeaseHolder = lease.ValidAtQuorum(f.LeaseVotes, f.At)
 	}
 	f.WriterStatus = e.observeWriter(ctx, f)
 	f.Candidates = rankCandidates(e.Cluster, f.Nodes)
 	var issues []string
+	issues = append(issues, f.WriterPolicyViolations...)
 	if f.WriterStatus.State != "WRITABLE" {
 		issues = append(issues, "writer PostgreSQL: "+f.WriterStatus.State)
 	}
@@ -215,6 +226,9 @@ func (e *Engine) matrix(ctx context.Context, nodes []replica.NodeStatus) []Reach
 
 func rankCandidates(c *cluster.Cluster, nodes []replica.NodeStatus) []Candidate {
 	var out []Candidate
+	if c.RefuseWriterTransition() != nil {
+		return out
+	}
 	for _, n := range nodes {
 		reg := c.Node(n.Name)
 		if reg == nil || reg.Role != cluster.RoleStandby || !reg.Promotable || n.Postgres == nil || !n.Postgres.InRecovery {
@@ -244,6 +258,9 @@ func rankCandidates(c *cluster.Cluster, nodes []replica.NodeStatus) []Candidate 
 }
 
 func verdict(f Facts) (string, string) {
+	if len(f.WriterPolicyViolations) > 0 {
+		return "WRITER_POLICY_VIOLATION", strings.Join(f.WriterPolicyViolations, "; ")
+	}
 	switch f.WriterStatus.State {
 	case "WRITABLE":
 		if f.WriterStatus.MinIO != "healthy" {

@@ -101,18 +101,19 @@ const (
 
 // Cluster is the registry document.
 type Cluster struct {
-	SchemaVersion int               `yaml:"schemaVersion" json:"schemaVersion"`
-	Name          string            `yaml:"name" json:"name"`
-	Writer        string            `yaml:"writer" json:"writer"`
-	Epoch         int64             `yaml:"epoch" json:"epoch"`
-	WGNetwork     string            `yaml:"wgNetwork,omitempty" json:"wgNetwork,omitempty"`
-	WGPort        int               `yaml:"wgPort,omitempty" json:"wgPort,omitempty"`
-	Release       string            `yaml:"release,omitempty" json:"release,omitempty"`
-	Images        map[string]string `yaml:"images,omitempty" json:"images,omitempty"`
-	LeaseTTLSec   int               `yaml:"leaseTTLSeconds,omitempty" json:"leaseTTLSeconds,omitempty"`
-	LeaseMode     string            `yaml:"leaseMode,omitempty" json:"leaseMode,omitempty"`
-	PublicProbe   string            `yaml:"publicProbe,omitempty" json:"publicProbe,omitempty"`
-	RelayPort     int               `yaml:"relayPort,omitempty" json:"relayPort,omitempty"`
+	SchemaVersion int                `yaml:"schemaVersion" json:"schemaVersion"`
+	Name          string             `yaml:"name" json:"name"`
+	Writer        string             `yaml:"writer" json:"writer"`
+	Epoch         int64              `yaml:"epoch" json:"epoch"`
+	WGNetwork     string             `yaml:"wgNetwork,omitempty" json:"wgNetwork,omitempty"`
+	WGPort        int                `yaml:"wgPort,omitempty" json:"wgPort,omitempty"`
+	Release       string             `yaml:"release,omitempty" json:"release,omitempty"`
+	Images        map[string]string  `yaml:"images,omitempty" json:"images,omitempty"`
+	LeaseTTLSec   int                `yaml:"leaseTTLSeconds,omitempty" json:"leaseTTLSeconds,omitempty"`
+	LeaseMode     string             `yaml:"leaseMode,omitempty" json:"leaseMode,omitempty"`
+	FixedWriter   *FixedWriterPolicy `yaml:"fixedWriter,omitempty" json:"fixedWriter,omitempty"`
+	PublicProbe   string             `yaml:"publicProbe,omitempty" json:"publicProbe,omitempty"`
+	RelayPort     int                `yaml:"relayPort,omitempty" json:"relayPort,omitempty"`
 	// RelayCertSHA256 pins the writer relay's self-signed TLS certificate (hex SHA-256 of DER).
 	RelayCertSHA256 string    `yaml:"relayCertSHA256,omitempty" json:"relayCertSHA256,omitempty"`
 	Sites           []Site    `yaml:"sites,omitempty" json:"sites,omitempty"`
@@ -148,6 +149,9 @@ func Load(p paths.Paths) (*Cluster, error) {
 func Save(p paths.Paths, c *Cluster) error {
 	c.applyDefaults()
 	if err := c.Validate(); err != nil {
+		return err
+	}
+	if err := preserveFixedWriter(p, c); err != nil {
 		return err
 	}
 	b, err := yaml.Marshal(c)
@@ -213,11 +217,14 @@ func (c *Cluster) repairPrimaryWGIP() {
 
 // Validate enforces registry invariants, most importantly exactly one writer.
 func (c *Cluster) Validate() error {
-	if c.SchemaVersion != SchemaVersion {
+	if c.SchemaVersion != SchemaVersion && c.SchemaVersion != FixedWriterSchema {
 		return fmt.Errorf("unsupported schemaVersion %d", c.SchemaVersion)
 	}
-	if c.LeaseMode != "" && c.LeaseMode != LeaseModeLocalOnly && c.LeaseMode != LeaseModeStrict {
-		return fmt.Errorf("leaseMode %q must be %q or %q", c.LeaseMode, LeaseModeLocalOnly, LeaseModeStrict)
+	if c.LeaseMode != "" && c.LeaseMode != LeaseModeLocalOnly && c.LeaseMode != LeaseModeStrict && c.LeaseMode != LeaseModeFixedWriter {
+		return fmt.Errorf("unsupported leaseMode %q", c.LeaseMode)
+	}
+	if err := c.validateFixedWriter(); err != nil {
+		return err
 	}
 	wgNet, err := netip.ParsePrefix(c.wgNetwork())
 	if err != nil || !wgNet.Addr().Is4() {
@@ -308,7 +315,15 @@ func (c *Cluster) Validate() error {
 // ValidateLeaseMode checks the topology required before explicitly selecting a mode.
 // Empty mode is retained only so older registries can load and be migrated safely.
 func (c *Cluster) ValidateLeaseMode(mode string) error {
+	if c.FixedWriter != nil && mode != LeaseModeFixedWriter {
+		return fmt.Errorf("fixed-writer policy can only be changed by reprovisioning")
+	}
 	switch mode {
+	case LeaseModeFixedWriter:
+		if c.LeaseMode != LeaseModeFixedWriter {
+			return fmt.Errorf("fixed-writer enrollment requires out-of-band provisioning")
+		}
+		return c.validateFixedWriter()
 	case LeaseModeLocalOnly:
 		if len(c.Witnesses) != 0 {
 			return fmt.Errorf("local-only mode requires zero witnesses; remove them explicitly before changing mode")
@@ -523,6 +538,9 @@ func (c *Cluster) wgNetwork() string {
 // primary becomes a standby, epoch advances, and nodes that streamed from either
 // re-point to the new writer (timeline-follow).
 func (c *Cluster) Promote(target string, newEpoch int64) error {
+	if err := c.RefuseWriterTransition(); err != nil {
+		return err
+	}
 	t := c.Node(target)
 	if t == nil {
 		return fmt.Errorf("node %q not found", target)

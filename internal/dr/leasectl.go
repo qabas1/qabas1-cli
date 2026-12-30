@@ -39,6 +39,13 @@ func (e *Engine) ttl() time.Duration {
 
 // WriteLeaseFile writes writer.json on a node.
 func (e *Engine) WriteLeaseFile(ctx context.Context, node string, r lease.Record) error {
+	if e.Cluster.LeaseMode == cluster.LeaseModeFixedWriter {
+		return fmt.Errorf("fixed-writer API records are written only by the enrolled writer observation")
+	}
+	return e.writeLeaseRecord(ctx, node, r)
+}
+
+func (e *Engine) writeLeaseRecord(ctx context.Context, node string, r lease.Record) error {
 	x, err := e.Exec(ctx, node)
 	if err != nil {
 		return err
@@ -54,6 +61,10 @@ func (e *Engine) Renew(ctx context.Context) (res RenewResult, err error) {
 	defer func() { res.Duration = time.Since(started) }()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	if e.Cluster.LeaseMode == cluster.LeaseModeFixedWriter {
+		err := e.refreshFixedWriter(ctx, &res)
+		return res, err
+	}
 	if e.Cluster.Writer != e.Self {
 		res.Reason = fmt.Sprintf("%s is not the registered writer (%s): self-fencing", e.Self, e.Cluster.Writer)
 		return res, e.selfFence(ctx, &res)
@@ -390,6 +401,9 @@ func probeWritableResult(ctx context.Context, x nodeexec.Executor, ip, pw, syste
 
 // Release expires the writer's lease immediately (planned switchover).
 func (e *Engine) Release(ctx context.Context, node string, epoch int64) lease.Outcome {
+	if e.Cluster.RefuseWriterTransition() != nil {
+		return lease.Outcome{}
+	}
 	now := e.now()
 	r := lease.Record{WriterNode: node, Epoch: epoch, LeaseExpiresAt: now, RenewedAt: now}
 	_ = e.WriteLeaseFile(ctx, node, r)
@@ -398,6 +412,9 @@ func (e *Engine) Release(ctx context.Context, node string, epoch int64) lease.Ou
 
 // Grant acquires a new epoch for node at the witnesses and writes its writer.json.
 func (e *Engine) Grant(ctx context.Context, node string, epoch int64) (lease.Outcome, error) {
+	if err := e.Cluster.RefuseWriterTransition(); err != nil {
+		return lease.Outcome{}, err
+	}
 	if err := e.Cluster.ValidateLeaseMode(e.Cluster.LeaseMode); err != nil {
 		return lease.Outcome{}, fmt.Errorf("refuse lease grant: %w", err)
 	}
@@ -479,11 +496,23 @@ func (e *Engine) InstallTimer(ctx context.Context, node, binary string) error {
 	if err := e.Cluster.ValidateLeaseMode(e.Cluster.LeaseMode); err != nil {
 		return fmt.Errorf("refuse lease timer installation: %w", err)
 	}
+	if e.Cluster.LeaseMode == cluster.LeaseModeFixedWriter {
+		if node != e.Self {
+			return fmt.Errorf("fixed-writer observation timer must be installed on the local enrolled writer")
+		}
+		if err := e.fixedWriterIdentity(); err != nil {
+			return err
+		}
+	}
 	x, err := e.Exec(ctx, node)
 	if err != nil {
 		return err
 	}
 	svc, tmr := leaseUnits(binary)
+	if e.Cluster.LeaseMode == cluster.LeaseModeFixedWriter {
+		svc = strings.Replace(svc, "QabasOne writer lease renewal", "QabasOne fixed-writer API readiness observation", 1)
+		tmr = strings.Replace(tmr, "QabasOne writer lease renewal timer", "QabasOne fixed-writer observation timer", 1)
+	}
 	if err := nodeexec.WriteFile(ctx, x, "/etc/systemd/system/"+LeaseService, []byte(svc), 0o644); err != nil {
 		return err
 	}
@@ -515,6 +544,9 @@ func (e *Engine) StopTimer(ctx context.Context, node string) error {
 // timer on the writer.
 func (e *Engine) InitWriterLease(binary string) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
+		if err := e.Cluster.RefuseWriterTransition(); err != nil {
+			return err
+		}
 		w := e.Cluster.Primary()
 		if w == nil {
 			return fmt.Errorf("no primary in registry")

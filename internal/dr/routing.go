@@ -21,6 +21,11 @@ type RoutingOptions struct {
 // local users fall back to read-only automatically when the writer is unreachable.
 // Traffic to remote nodes rides WireGuard.
 func RenderHAProxy(c *cluster.Cluster, opt RoutingOptions) (string, error) {
+	if c.LeaseMode == cluster.LeaseModeFixedWriter {
+		if err := c.Validate(); err != nil {
+			return "", err
+		}
+	}
 	if opt.Port == 0 {
 		opt.Port = 443
 	}
@@ -33,7 +38,7 @@ func RenderHAProxy(c *cluster.Cluster, opt RoutingOptions) (string, error) {
 	}
 	var local []cluster.Node
 	for _, n := range c.Standbys() {
-		if n.Site == opt.Site && n.WGIP != "" {
+		if c.LeaseMode != cluster.LeaseModeFixedWriter && n.Site == opt.Site && n.WGIP != "" {
 			local = append(local, n)
 		}
 	}
@@ -79,6 +84,9 @@ func RoutingNotes(c *cluster.Cluster, site cluster.Site) []string {
 	w := c.Primary()
 	notes := []string{
 		fmt.Sprintf("Writer is %s (epoch %d).", w.Name, c.Epoch),
+	}
+	if c.LeaseMode == cluster.LeaseModeFixedWriter {
+		return append(notes, "Write routing targets only the enrolled writer. Failover is disabled.")
 	}
 	if site.LocalDomain != "" {
 		notes = append(notes, fmt.Sprintf("Company DNS: point %s at this site's HAProxy (split-horizon); HAProxy follows the writer by health checks.", site.LocalDomain))

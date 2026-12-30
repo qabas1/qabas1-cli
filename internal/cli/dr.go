@@ -133,7 +133,9 @@ func printFacts(cmd *cobra.Command, e *env, fa dr.Facts) {
 	fmt.Fprintf(out, "Observed from %s at %s\n", fa.Self, fa.At.Format(time.RFC3339))
 	fmt.Fprintf(out, "Writer: %s (epoch %d), PostgreSQL reachable as primary from %s: %v\n", fa.Writer, fa.Epoch, fa.Self, fa.WriterReachable)
 	fmt.Fprintf(out, "Lease mode: %s\n", fa.LeaseMode)
-	if !fa.LeaseLocalOnly {
+	if fa.FixedWriter != "" {
+		fmt.Fprintf(out, "Sole eligible writer: %s (failover disabled)\n", fa.FixedWriter)
+	} else if !fa.LeaseLocalOnly {
 		fmt.Fprintf(out, "Lease: %s epoch %d until %s (valid at quorum: %v)\n", fa.Lease.WriterNode, fa.Lease.Epoch, fa.Lease.LeaseExpiresAt.Format(time.RFC3339), fa.LeaseValidQuorum)
 	}
 	fmt.Fprintf(out, "Writer PostgreSQL [%s], container %s, authority %s, MinIO %s\n",
@@ -417,7 +419,7 @@ func newDRLeaseCmd(f *flags) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.LeaseMode == cluster.LeaseModeLocalOnly {
+			if c.LeaseMode == cluster.LeaseModeLocalOnly || c.LeaseMode == cluster.LeaseModeFixedWriter {
 				// A local-only timer can retry after a deploy. Do not interrupt
 				// the holder to run a readiness check.
 				l, err := lock.Acquire(e.Paths.LockPath, lock.Info{Limit: 25 * time.Second})
@@ -433,7 +435,7 @@ func newDRLeaseCmd(f *flags) *cobra.Command {
 			defer de.Close()
 			ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
 			defer cancel()
-			if de.Cluster.LeaseMode == cluster.LeaseModeLocalOnly && c.LeaseMode != cluster.LeaseModeLocalOnly {
+			if (de.Cluster.LeaseMode == cluster.LeaseModeLocalOnly || de.Cluster.LeaseMode == cluster.LeaseModeFixedWriter) && c.LeaseMode != de.Cluster.LeaseMode {
 				return fmt.Errorf("lease policy changed before renewal; retry under the operations lock")
 			}
 			res, err := de.Renew(ctx)

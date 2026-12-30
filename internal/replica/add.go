@@ -212,6 +212,9 @@ func SupportedOS(id, version string) error {
 
 // Add provisions (or resumes provisioning of) a read-only replica.
 func (e *Engine) Add(ctx context.Context, opt AddOptions) (*Report, error) {
+	if err := e.Cluster.RefuseWriterTransition(); err != nil {
+		return nil, fmt.Errorf("fixed-writer replicas require separately provisioned standby credentials and overlays: %w", err)
+	}
 	if opt.RefreshStorage && !opt.Resume {
 		return nil, fmt.Errorf("--refresh-storage requires --resume")
 	}

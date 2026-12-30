@@ -290,6 +290,13 @@ func runDeploy(f *flags, opt deploy.Options) error {
 		}
 	}
 	return e.withLock(func() error {
+		if c, err := cluster.Load(e.Paths); err == nil && c.LeaseMode == cluster.LeaseModeFixedWriter {
+			if err := c.VerifyFixedWriterCredential(e.Paths, e.selfName(c)); err != nil {
+				return err
+			}
+		} else if err != nil && !errors.Is(err, cluster.ErrNotFound) {
+			return fmt.Errorf("verify cluster policy before deploy: %w", err)
+		}
 		cfg, st, err := e.cfgState()
 		if err != nil {
 			return err
