@@ -59,17 +59,18 @@ func Ident(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"
 
 // Status is the node-local database role and replay position.
 type Status struct {
-	InRecovery    bool    `json:"inRecovery"`
-	TxReadOnly    bool    `json:"transactionReadOnly"`
-	ServerVersion int     `json:"serverVersionNum"`
-	Timeline      int     `json:"timeline"`
-	CurrentLSN    string  `json:"currentLSN,omitempty"`
-	ReceiveLSN    string  `json:"receiveLSN,omitempty"`
-	ReplayLSN     string  `json:"replayLSN,omitempty"`
-	LastReplayAt  string  `json:"lastReplayAt,omitempty"`
-	LagSeconds    float64 `json:"lagSeconds"`
-	WalReceiver   string  `json:"walReceiver,omitempty"`
-	SystemID      string  `json:"systemIdentifier"`
+	InRecovery        bool    `json:"inRecovery"`
+	TxReadOnly        bool    `json:"transactionReadOnly"` // Legacy field: configured default.
+	EffectiveReadOnly bool    `json:"effectiveTransactionReadOnly"`
+	ServerVersion     int     `json:"serverVersionNum"`
+	Timeline          int     `json:"timeline"`
+	CurrentLSN        string  `json:"currentLSN,omitempty"`
+	ReceiveLSN        string  `json:"receiveLSN,omitempty"`
+	ReplayLSN         string  `json:"replayLSN,omitempty"`
+	LastReplayAt      string  `json:"lastReplayAt,omitempty"`
+	LagSeconds        float64 `json:"lagSeconds"`
+	WalReceiver       string  `json:"walReceiver,omitempty"`
+	SystemID          string  `json:"systemIdentifier"`
 }
 
 const statusSQL = `SELECT
@@ -87,14 +88,18 @@ const statusSQL = `SELECT
     ELSE COALESCE(EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp()), 0)
   END,
   COALESCE((SELECT status FROM pg_stat_wal_receiver LIMIT 1), ''),
-  (SELECT system_identifier::text FROM pg_control_system());`
+  (SELECT system_identifier::text FROM pg_control_system()),
+  current_setting('transaction_read_only');`
 
 func GetStatus(ctx context.Context, x nodeexec.Executor) (Status, error) {
 	rows, err := Query(ctx, x, statusSQL)
 	if err != nil {
 		return Status{}, err
 	}
-	if len(rows) != 1 || len(rows[0]) < 11 {
+	if len(rows) != 1 || len(rows[0]) != 12 ||
+		(rows[0][0] != "t" && rows[0][0] != "f") ||
+		(rows[0][1] != "on" && rows[0][1] != "off") ||
+		(rows[0][11] != "on" && rows[0][11] != "off") {
 		return Status{}, fmt.Errorf("%s: unexpected status output", x.Node())
 	}
 	return parseStatus(rows[0]), nil
@@ -105,17 +110,18 @@ func parseStatus(r []string) Status {
 	tl, _ := strconv.Atoi(r[3])
 	lag, _ := strconv.ParseFloat(r[8], 64)
 	return Status{
-		InRecovery:    r[0] == "t",
-		TxReadOnly:    r[1] == "on",
-		ServerVersion: ver,
-		Timeline:      tl,
-		CurrentLSN:    r[4],
-		ReceiveLSN:    r[5],
-		ReplayLSN:     r[6],
-		LastReplayAt:  r[7],
-		LagSeconds:    lag,
-		WalReceiver:   r[9],
-		SystemID:      r[10],
+		InRecovery:        r[0] == "t",
+		TxReadOnly:        r[1] == "on",
+		EffectiveReadOnly: r[11] == "on",
+		ServerVersion:     ver,
+		Timeline:          tl,
+		CurrentLSN:        r[4],
+		ReceiveLSN:        r[5],
+		ReplayLSN:         r[6],
+		LastReplayAt:      r[7],
+		LagSeconds:        lag,
+		WalReceiver:       r[9],
+		SystemID:          r[10],
 	}
 }
 

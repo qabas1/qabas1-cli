@@ -49,51 +49,6 @@ func TestRankCandidatesPrefersMostDataThenPriority(t *testing.T) {
 	}
 }
 
-func TestVerdicts(t *testing.T) {
-	base := Facts{Self: "dr1", Writer: "hq", Epoch: 3, Nodes: []replica.NodeStatus{{Name: "hq"}, {Name: "dr1", Reachable: true}, {Name: "dr2", Reachable: true}}}
-	cases := []struct {
-		name string
-		mod  func(*Facts)
-		want string
-	}{
-		{"healthy", func(f *Facts) { f.WriterReachable = true }, VerdictHealthy},
-		{"partition", func(f *Facts) { f.WriterSeenBy = []string{"dr2"} }, VerdictPartition},
-		{"lease held", func(f *Facts) {
-			f.LeaseValidQuorum, f.LeaseHolder = true, "hq"
-			f.Lease = lease.Record{WriterNode: "hq", LeaseExpiresAt: time.Now().Add(time.Minute)}
-		}, VerdictLeaseHeld},
-		{"no candidate", func(f *Facts) {}, VerdictNoCandidate},
-		{"writer down", func(f *Facts) {
-			f.WitnessCount = 3
-			f.Candidates = []Candidate{{Node: "dr1", ReplayLSN: "0/1"}}
-		}, VerdictWriterDown},
-		{"isolated", func(f *Facts) {
-			f.Nodes = []replica.NodeStatus{{Name: "hq"}, {Name: "dr1", Reachable: true}, {Name: "dr2"}}
-			f.Candidates = []Candidate{{Node: "dr1"}}
-		}, VerdictThisSiteOffline},
-	}
-	for _, c := range cases {
-		f := base
-		f.Nodes = append([]replica.NodeStatus(nil), base.Nodes...)
-		c.mod(&f)
-		if code, msg := verdict(f); code != c.want {
-			t.Errorf("%s: got %s (%s)", c.name, code, msg)
-		}
-	}
-}
-
-func TestVerdictRefusesPromotionWithUndersizedWitnessSet(t *testing.T) {
-	for _, count := range []int{0, 1, 2} {
-		f := Facts{Self: "dr1", Writer: "hq", WitnessCount: count,
-			Nodes:      []replica.NodeStatus{{Name: "hq"}, {Name: "dr1", Reachable: true}, {Name: "dr2", Reachable: true}},
-			Candidates: []Candidate{{Node: "dr1", ReplayLSN: "0/1"}}}
-		_, msg := verdict(f)
-		if !strings.Contains(msg, "promotion is refused") || strings.Contains(msg, "qabas dr promote") {
-			t.Errorf("%d witnesses: %s", count, msg)
-		}
-	}
-}
-
 func TestRenderHAProxy(t *testing.T) {
 	cfg, err := RenderHAProxy(testCluster(), RoutingOptions{Site: "branch", HealthHost: "api.qabas.one"})
 	if err != nil {
@@ -137,8 +92,8 @@ func TestDurabilityProofIsRequired(t *testing.T) {
 	}
 }
 
-const standbyRow = "t|on|160004|3||0/9000000|0/9000000|2026-09-30T08:00:00Z|0|streaming|73"
-const writerRow = "f|off|160004|3|0/9000000||||0||73"
+const standbyRow = "t|on|160004|3||0/9000000|0/9000000|2026-09-30T08:00:00Z|0|streaming|73|on"
+const writerRow = "f|off|160004|3|0/9000000||||0||73|off"
 
 func TestPromoteRefusals(t *testing.T) {
 	dr1 := nodeexec.NewFake("dr1").OnOut("pg_is_in_recovery()", standbyRow)

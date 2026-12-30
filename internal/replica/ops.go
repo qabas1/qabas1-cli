@@ -366,8 +366,10 @@ func (s NodeStatus) Describe() string {
 			} else {
 				parts = append(parts, fmt.Sprintf("WAL receiver stopped (replay %s)", s.Postgres.ReplayLSN))
 			}
+		} else if s.Postgres.TxReadOnly || s.Postgres.EffectiveReadOnly {
+			parts = append(parts, "PostgreSQL primary read-only at "+s.Postgres.CurrentLSN)
 		} else {
-			parts = append(parts, "writable at "+s.Postgres.CurrentLSN)
+			parts = append(parts, "PostgreSQL primary at "+s.Postgres.CurrentLSN+" (SQL read-only flags off)")
 		}
 	}
 	if s.API != nil {

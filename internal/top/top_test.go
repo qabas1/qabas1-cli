@@ -143,7 +143,7 @@ func TestSanitizeQueryTruncatesAndRedacts(t *testing.T) {
 	}
 }
 
-const primaryStatus = "f|off|160004|1|0/5000100||||0||7421234567890123456\n"
+const primaryStatus = "f|off|160004|1|0/5000100||||0||7421234567890123456|off\n"
 
 func TestCollectReplicasPrimary(t *testing.T) {
 	x := nodeexec.NewFake("local").
@@ -246,7 +246,7 @@ func TestEvaluateArchiveLagAndArchiveMode(t *testing.T) {
 }
 
 func TestCollectReplicasStandby(t *testing.T) {
-	x := nodeexec.NewFake("local").OnOut("psql", "t|on|160004|1||0/5000060|0/5000000|2026-09-30T10:00:00Z|42|streaming|7421234567890123456\n")
+	x := nodeexec.NewFake("local").OnOut("psql", "t|on|160004|1||0/5000060|0/5000000|2026-09-30T10:00:00Z|42|streaming|7421234567890123456|on\n")
 	rs := collectReplicas(context.Background(), x)
 	if !rs.Standby || rs.LagSeconds != 42 || rs.Upstream != "streaming" {
 		t.Fatalf("got %+v", rs)

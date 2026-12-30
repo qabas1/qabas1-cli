@@ -17,8 +17,8 @@ import (
 
 const (
 	testPub     = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-	writerRow   = "f|off|160004|1|0/5000000||||0||7300000000000000001"
-	standbyRow  = "t|on|160004|1||0/5000000|0/5000000|2026-09-30T08:00:00Z|0|streaming|7300000000000000001"
+	writerRow   = "f|off|160004|1|0/5000000||||0||7300000000000000001|off"
+	standbyRow  = "t|on|160004|1||0/5000000|0/5000000|2026-09-30T08:00:00Z|0|streaming|7300000000000000001|on"
 	healthJSON  = `{"success":true,"data":{"mode":"DR_READ_ONLY","readOnly":true,"node":"dr1","release":"1.0.9"}}`
 	preflightOK = "os=Linux\narch=x86_64\ndocker=27.1.0\ncompose=2.29.0\nsystemd=yes\ndiskfree_kb=104857600\nstack=\npgvolume=\nqabas=/usr/bin/qabas\n"
 )

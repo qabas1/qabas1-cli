@@ -21,7 +21,7 @@ func TestParseAndCompareLSN(t *testing.T) {
 }
 
 func TestGetStatusParsesStandby(t *testing.T) {
-	f := nodeexec.NewFake("dr-1").OnOut("psql", "t|on|160004|3||0/5000060|0/5000060|2026-09-30T10:00:00Z|0|streaming|7421234567890123456\n")
+	f := nodeexec.NewFake("dr-1").OnOut("psql", "t|on|160004|3||0/5000060|0/5000060|2026-09-30T10:00:00Z|0|streaming|7421234567890123456|on\n")
 	st, err := GetStatus(context.Background(), f)
 	if err != nil {
 		t.Fatal(err)

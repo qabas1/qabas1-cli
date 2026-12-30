@@ -32,6 +32,27 @@ Keep the new fail-closed CLI changes out of production until independent witness
 
 Even this design cannot promise protection against simultaneous loss or corruption of every durable copy. Maintain verified, immutable backups and restore drills for that failure class.
 
+## Status consumers
+
+`qabas dr status --json` reports writer service observations in `writerStatus`.
+`state` distinguishes `STARTING`, `STOPPED`, `READ_ONLY`, `RECOVERY`,
+`AUTHORITY_UNKNOWN`, `UNKNOWN` and `WRITABLE`. `sqlReady: null` represents
+an inconclusive probe. `transactionReadOnly` retains its existing meaning
+(the PostgreSQL default setting), while `effectiveTransactionReadOnly`
+reports the fresh session's effective setting. The read-only settings alone
+do not establish fence ownership. `authority` reports validation of the
+writer node, epoch, and expiry against its local lease and, in strict mode,
+matching witness votes. MinIO health and DR readiness have separate fields.
+
+For compatibility, `writerReachable` still indicates that SQL returned a
+primary role, and `writerSeenBy` still lists WireGuard ping observations.
+Neither field establishes writability, service health or loss of authority.
+Use `writerStatus.state` to distinguish a stopped service from an unverified
+one. The Deploy `scripts/dr-drill.sh` checks that expect
+`PARTIAL_PARTITION` from host pings or `WRITER_DOWN` after losing contact
+need to consume the explicit writer service state before running against
+this status contract.
+
 ## References
 
 - [PostgreSQL synchronous replication and commit guarantees](https://www.postgresql.org/docs/16/warm-standby.html#SYNCHRONOUS-REPLICATION)

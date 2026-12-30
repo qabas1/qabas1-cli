@@ -64,6 +64,7 @@ type Facts struct {
 	Epoch            int64                `json:"epoch"`
 	WriterReachable  bool                 `json:"writerReachable"`
 	WriterSeenBy     []string             `json:"writerSeenBy,omitempty"`
+	WriterStatus     WriterStatus         `json:"writerStatus"`
 	LeaseLocalOnly   bool                 `json:"leaseLocalOnly"`
 	LeaseMode        string               `json:"leaseMode"`
 	WitnessCount     int                  `json:"witnessCount"`
@@ -126,9 +127,15 @@ func (e *Engine) Status(ctx context.Context) Facts {
 		f.Lease, f.LeaseVotes = lease.Observe(ctx, e.Witnesses, f.At)
 		f.LeaseValidQuorum, f.LeaseHolder = lease.ValidAtQuorum(f.LeaseVotes, f.At)
 	}
+	f.WriterStatus = e.observeWriter(ctx, f)
 	f.Candidates = rankCandidates(e.Cluster, f.Nodes)
-	f.VerdictCode, f.Verdict = verdict(f)
 	var issues []string
+	if f.WriterStatus.State != "WRITABLE" {
+		issues = append(issues, "writer PostgreSQL: "+f.WriterStatus.State)
+	}
+	if f.WriterStatus.MinIO != "healthy" {
+		issues = append(issues, "writer MinIO: "+f.WriterStatus.MinIO)
+	}
 	if err := e.Cluster.ValidateLeaseMode(e.Cluster.LeaseMode); err != nil {
 		issues = append(issues, "lease policy invalid: "+err.Error())
 	}
@@ -142,6 +149,7 @@ func (e *Engine) Status(ctx context.Context) Facts {
 		check := e.Check(checkCtx)
 		cancel()
 		f.Paths = check.Paths
+		issues = append(issues, check.Warnings...)
 		for _, p := range check.Paths {
 			if !p.OK {
 				issues = append(issues, p.Node+" "+p.Service+" container path failed")
@@ -155,6 +163,7 @@ func (e *Engine) Status(ctx context.Context) Facts {
 	} else {
 		f.ReadinessCode, f.Readiness = "DEGRADED", strings.Join(issues, "; ")
 	}
+	f.VerdictCode, f.Verdict = verdict(f)
 	return f
 }
 
@@ -234,45 +243,17 @@ func rankCandidates(c *cluster.Cluster, nodes []replica.NodeStatus) []Candidate 
 	return out
 }
 
-// Verdict codes.
-const (
-	VerdictHealthy         = "HEALTHY"
-	VerdictPartition       = "PARTIAL_PARTITION"
-	VerdictLeaseHeld       = "WAIT_LEASE"
-	VerdictWriterDown      = "WRITER_DOWN"
-	VerdictNoCandidate     = "WRITER_DOWN_NO_CANDIDATE"
-	VerdictThisSiteOffline = "THIS_SITE_ISOLATED"
-)
-
 func verdict(f Facts) (string, string) {
-	if f.WriterReachable {
-		return VerdictHealthy, fmt.Sprintf("Writer %s is up (epoch %d). No promotion indicated; check DR readiness and durability before relying on failover.", f.Writer, f.Epoch)
-	}
-	if len(f.WriterSeenBy) > 0 {
-		return VerdictPartition, fmt.Sprintf("Writer %s is NOT reachable from %s but IS reachable from %s. It is alive: do NOT promote; fix this site's connectivity.",
-			f.Writer, f.Self, strings.Join(f.WriterSeenBy, ", "))
-	}
-	reachablePeers := 0
-	for _, n := range f.Nodes {
-		if n.Reachable && n.Name != f.Self {
-			reachablePeers++
+	switch f.WriterStatus.State {
+	case "WRITABLE":
+		if f.WriterStatus.MinIO != "healthy" {
+			return "DEGRADED", fmt.Sprintf("Writer %s has writable PostgreSQL, but MinIO health is %s.", f.Writer, f.WriterStatus.MinIO)
+		}
+		return "HEALTHY", fmt.Sprintf("Writer %s has writable PostgreSQL and healthy MinIO (epoch %d). See DR readiness for failover checks.", f.Writer, f.Epoch)
+	case "STOPPED":
+		if f.LeaseValidQuorum {
+			return "WAIT_LEASE", fmt.Sprintf("Writer %s PostgreSQL is stopped. A witness majority still grants %s a lease.", f.Writer, f.LeaseHolder)
 		}
 	}
-	if reachablePeers == 0 && len(f.Nodes) > 2 {
-		return VerdictThisSiteOffline, fmt.Sprintf("%s cannot reach any other node. This site is probably isolated; keep serving read-only and do NOT promote from here.", f.Self)
-	}
-	if f.LeaseValidQuorum {
-		exp := f.Lease.LeaseExpiresAt.Format(time.RFC3339)
-		return VerdictLeaseHeld, fmt.Sprintf("Writer %s is unreachable but a witness majority still grants it a lease until %s (it may be alive and isolated). Promotion is refused until then.", f.LeaseHolder, exp)
-	}
-	if len(f.Candidates) == 0 {
-		return VerdictNoCandidate, fmt.Sprintf("Writer %s is unreachable from every reachable node and no promotable standby is healthy. Restore the writer or rebuild from backup.", f.Writer)
-	}
-	best := f.Candidates[0]
-	lease := "witness majority confirms the old lease expired"
-	if f.WitnessCount < 3 {
-		return VerdictWriterDown, fmt.Sprintf("Writer %s is unreachable; only %d/3 required witnesses are configured, so promotion is refused. Restore and fence the writer before recovery. Candidate %s replayed %s.", f.Writer, f.WitnessCount, best.Node, best.ReplayLSN)
-	}
-	return VerdictWriterDown, fmt.Sprintf("Writer %s is unreachable from every reachable node; %s. Best candidate: %s (replay %s, last transaction %s). Promote with: qabas dr promote %s --break-glass",
-		f.Writer, lease, best.Node, best.ReplayLSN, best.LastReplay, best.Node)
+	return f.WriterStatus.State, fmt.Sprintf("Writer %s PostgreSQL: %s. Verify writer state and authority before recovery.", f.Writer, f.WriterStatus.State)
 }
