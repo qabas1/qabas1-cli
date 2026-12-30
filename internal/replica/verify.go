@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/qabas1/qabas1-cli/internal/lease"
 	"github.com/qabas1/qabas1-cli/internal/minioctl"
 	"github.com/qabas1/qabas1-cli/internal/nodeexec"
 	"github.com/qabas1/qabas1-cli/internal/pgctl"
@@ -58,8 +59,8 @@ type DRHealth struct {
 
 // healthDRJS fetches /health/dr from inside the API container: the API port is only
 // exposed on compose networks, and production rejects requests without an Origin.
-const healthDRJS = `const o=process.env.API_HEALTHCHECK_ORIGIN||process.env.WEBAUTHN_ORIGIN||'';` +
-	`require('http').get({hostname:'127.0.0.1',port:3030,path:'/health/dr',timeout:5000,headers:o?{Origin:o}:{}},r=>{` +
+const healthRequestJS = `const o=process.env.API_HEALTHCHECK_ORIGIN||process.env.WEBAUTHN_ORIGIN||'';` +
+	`require('http').get({hostname:'127.0.0.1',port:3030,path:process.argv[1],timeout:5000,headers:o?{Origin:o}:{}},r=>{` +
 	`let b='';r.on('data',c=>b+=c);r.on('end',()=>process.stdout.write(b))})` +
 	`.on('timeout',function(){this.destroy(new Error('timeout'))})` +
 	`.on('error',e=>{console.error(e.message);process.exit(1)})`
@@ -78,7 +79,7 @@ func (e *Engine) APIHealth(ctx context.Context, name string) (DRHealth, error) {
 	if len(containers) == 0 {
 		return h, fmt.Errorf("no running API containers on %s", name)
 	}
-	script := "set -eu\ndocker exec " + nodeexec.Quote(containers[0]) + " node -e " + nodeexec.Quote(healthDRJS) + "\n"
+	script := "set -eu\ndocker exec " + nodeexec.Quote(containers[0]) + " node -e " + nodeexec.Quote(healthRequestJS) + " /health/dr\n"
 	out, err := run(ctx, x, script)
 	if err != nil {
 		return h, err
@@ -96,6 +97,69 @@ func (e *Engine) APIHealth(ctx context.Context, name string) (DRHealth, error) {
 		return h, fmt.Errorf("unexpected /health/dr response")
 	}
 	return h, nil
+}
+
+// VerifyAPIRoutesReady checks the writable readiness endpoint of each running
+// API container, including its database, schema, Redis and storage checks.
+func (e *Engine) VerifyAPIRoutesReady(ctx context.Context, name string) error {
+	x, err := e.Exec(ctx, name)
+	if err != nil {
+		return err
+	}
+	containers, err := apiContainerNames(ctx, x, false)
+	if err != nil {
+		return err
+	}
+	if len(containers) == 0 {
+		return fmt.Errorf("no running API containers on %s", name)
+	}
+	for _, container := range containers {
+		out, err := nodeexec.Output(ctx, x, "docker exec "+nodeexec.Quote(container)+" node -e "+nodeexec.Quote(healthRequestJS)+" /health/ready")
+		var response struct {
+			Data struct {
+				Ready bool `json:"ready"`
+			} `json:"data"`
+		}
+		if err != nil || json.Unmarshal([]byte(out), &response) != nil || !response.Data.Ready {
+			return fmt.Errorf("%s: API readiness checks did not pass", container)
+		}
+	}
+	return nil
+}
+
+// VerifyAPIWriterLease checks the actual configured lease mount of every
+// running API container, including scaled replicas. A read-only health result
+// alone could reflect PostgreSQL rather than active API lease enforcement.
+func (e *Engine) VerifyAPIWriterLease(ctx context.Context, name string, expected lease.Record) error {
+	x, err := e.Exec(ctx, name)
+	if err != nil {
+		return err
+	}
+	containers, err := apiContainerNames(ctx, x, false)
+	if err != nil {
+		return err
+	}
+	if len(containers) == 0 {
+		return fmt.Errorf("no running API containers on %s", name)
+	}
+	const readLease = `const fs = require('fs');
+const r = JSON.parse(fs.readFileSync(process.env.QABAS_WRITER_STATE_FILE, 'utf8'));
+process.stdout.write(JSON.stringify({node: process.env.QABAS_NODE, writerNode:r.writerNode, epoch:r.epoch, leaseExpiresAt:r.leaseExpiresAt}));`
+	for _, container := range containers {
+		out, err := nodeexec.Output(ctx, x, "docker exec "+nodeexec.Quote(container)+" node -e "+nodeexec.Quote(readLease))
+		if err != nil {
+			return fmt.Errorf("%s: cannot read the configured API lease", container)
+		}
+		var record struct {
+			Node string `json:"node"`
+			lease.Record
+		}
+		if json.Unmarshal([]byte(out), &record) != nil || record.Node != name || record.WriterNode != expected.WriterNode ||
+			record.Epoch != expected.Epoch || !record.LeaseExpiresAt.Equal(expected.LeaseExpiresAt) {
+			return fmt.Errorf("%s: API lease does not match the local writer record", container)
+		}
+	}
+	return nil
 }
 
 // Verify proves a replica is a correct, read-only, caught-up copy of the writer.

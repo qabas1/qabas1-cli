@@ -13,16 +13,18 @@ import (
 )
 
 type fenceJournal struct {
-	Writer          string           `json:"writer"`
-	Epoch           int64            `json:"epoch"`
-	At              time.Time        `json:"at"`
-	Reason          string           `json:"reason"`
-	Initiator       string           `json:"initiator"`
-	PreviousSetting *readOnlySetting `json:"previousSetting,omitempty"`
-	ReadOnlyPending bool             `json:"readOnlyPending"`
-	ReadOnlySet     bool             `json:"readOnlySet"`
-	LeaseExpired    bool             `json:"leaseExpired"`
-	ServicesStopped bool             `json:"servicesStopped"`
+	Writer               string            `json:"writer"`
+	Epoch                int64             `json:"epoch"`
+	At                   time.Time         `json:"at"`
+	Reason               string            `json:"reason"`
+	Initiator            string            `json:"initiator"`
+	PreviousSetting      *readOnlySetting  `json:"previousSetting,omitempty"`
+	ReadOnlyPending      bool              `json:"readOnlyPending"`
+	ReadOnlySet          bool              `json:"readOnlySet"`
+	LeaseExpired         bool              `json:"leaseExpired"`
+	ServicesStopped      bool              `json:"servicesStopped"`
+	RecoveryStarted      bool              `json:"recoveryStarted,omitempty"`
+	ReplayBeforeRecovery map[string]string `json:"replayBeforeRecovery,omitempty"`
 }
 
 type readOnlySetting struct {
@@ -40,12 +42,21 @@ func (e *Engine) fenceJournalPath() string {
 }
 
 func (e *Engine) loadFenceJournal(reason string) (fenceJournal, error) {
-	var j fenceJournal
-	b, err := os.ReadFile(e.fenceJournalPath())
+	j, err := e.readFenceJournal()
 	if errors.Is(err, os.ErrNotExist) {
 		j = fenceJournal{Writer: e.Self, Epoch: e.Cluster.Epoch, At: e.now(), Reason: reason, Initiator: "dr lease renew"}
 		return j, e.saveFenceJournal(j)
 	}
+	return j, err
+}
+
+func (e *Engine) readFenceJournal() (fenceJournal, error) {
+	return readFenceJournalAt(e.fenceJournalPath())
+}
+
+func readFenceJournalAt(path string) (fenceJournal, error) {
+	var j fenceJournal
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return j, err
 	}

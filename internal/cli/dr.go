@@ -573,7 +573,7 @@ func newDRLeaseCmd(f *flags) *cobra.Command {
 			})
 		},
 	}
-	cmd.AddCommand(renew, show, install, mode)
+	cmd.AddCommand(renew, show, install, mode, newDRRecoverWriterCmd(f))
 	return cmd
 }
 
