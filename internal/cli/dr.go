@@ -109,6 +109,9 @@ func newDRCheckCmd(f *flags) *cobra.Command {
 					return err
 				}
 			} else {
+				if proof := report.StrictPromotion; proof != nil {
+					e.Out.Printf("Strict promotion [%s], object acknowledgment %s, old-writer fencing %s\n", proof.State, proof.ObjectAcknowledgment, proof.OldWriterFencing)
+				}
 				for _, p := range report.Paths {
 					state := "FAIL"
 					if p.OK {
@@ -121,7 +124,7 @@ func newDRCheckCmd(f *flags) *cobra.Command {
 				}
 			}
 			if !report.OK {
-				return fmt.Errorf("DR container path check failed")
+				return fmt.Errorf("DR readiness check failed")
 			}
 			return nil
 		},

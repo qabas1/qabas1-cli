@@ -10,11 +10,12 @@ import (
 )
 
 type CheckReport struct {
-	At       time.Time           `json:"at"`
-	Writer   string              `json:"writer"`
-	OK       bool                `json:"ok"`
-	Paths    []replica.PathCheck `json:"paths"`
-	Warnings []string            `json:"warnings,omitempty"`
+	StrictPromotion *StrictPromotionEvidence `json:"strictPromotion,omitempty"`
+	At              time.Time                `json:"at"`
+	Writer          string                   `json:"writer"`
+	OK              bool                     `json:"ok"`
+	Paths           []replica.PathCheck      `json:"paths"`
+	Warnings        []string                 `json:"warnings,omitempty"`
 }
 
 // Check is read-only and has no sentinel object writes or firewall mutations.
@@ -34,10 +35,19 @@ func (e *Engine) Check(ctx context.Context) CheckReport {
 	}
 	// Populate the cached writer executor before parallel checks. Engine.Exec's
 	// connection cache is not safe for concurrent first writes.
-	if _, err := e.Exec(ctx, e.Self); err != nil {
+	x, err := e.Exec(ctx, e.Self)
+	if err != nil {
 		r.OK = false
 		r.Warnings = append(r.Warnings, "writer executor: "+err.Error())
 		return r
+	}
+	if e.Cluster.LeaseMode == cluster.LeaseModeStrict {
+		evidence := e.observeStrictPromotion(ctx, x)
+		r.StrictPromotion = &evidence
+		if !evidence.DurabilityVerifier {
+			r.OK = false
+			r.Warnings = append(r.Warnings, "strict promotion unavailable: PostgreSQL, object acknowledgment and fencing verifier is missing")
+		}
 	}
 	type result struct {
 		index int
