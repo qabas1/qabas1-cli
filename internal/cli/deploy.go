@@ -380,10 +380,19 @@ func runDeploy(f *flags, opt deploy.Options) error {
 			}
 			backupFn = nil
 		}
-		if err := runDeployWithMaintenance(e, eng, opt, plan, func() error {
-			return eng.RunPlan(opt, plan, backupFn)
-		}); err != nil {
-			return wrapErr(err)
+		run := func() error {
+			return runDeployWithMaintenance(e, eng, opt, plan, func() error {
+				return eng.RunPlan(opt, plan, backupFn)
+			})
+		}
+		var runErr error
+		if deployPlanIsNoop(plan) {
+			runErr = run()
+		} else {
+			runErr = withLocalWriterLeaseRenewal(e, run)
+		}
+		if runErr != nil {
+			return wrapErr(runErr)
 		}
 		propagateToReplicas(e, plan.Service)
 		return nil
