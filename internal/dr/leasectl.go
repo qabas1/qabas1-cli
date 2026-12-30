@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 type RenewResult struct {
 	Renewed        bool          `json:"renewed"`
 	Fenced         bool          `json:"fenced"`
+	FenceAttempted bool          `json:"fenceAttempted"`
 	Reason         string        `json:"reason,omitempty"`
 	Duration       time.Duration `json:"duration"`
 	LeaseExpiresAt time.Time     `json:"leaseExpiresAt,omitempty"`
@@ -64,26 +66,59 @@ func (e *Engine) Renew(ctx context.Context) (res RenewResult, err error) {
 	if err != nil {
 		return res, err
 	}
+	localOnly := e.Cluster.LeaseMode == cluster.LeaseModeLocalOnly
+	if localOnly {
+		if err := e.checkLocalWriter(); err != nil {
+			res.Reason = "local writer authority unverified: " + err.Error()
+			return res, e.selfFence(ctx, &res)
+		}
+	} else if _, err := os.Stat(e.fenceJournalPath()); !os.IsNotExist(err) {
+		res.Reason = "cannot establish absence of a persistent writer fence"
+		return res, e.selfFence(ctx, &res)
+	}
 	containerState, inspectErr := postgresContainerState(ctx, x)
 	if inspectErr != nil {
 		res.Reason = "cannot inspect designated writer PostgreSQL container: " + inspectErr.Error()
+		if localOnly {
+			return res, e.pauseLocalLease(ctx, &res)
+		}
 		return res, e.selfFence(ctx, &res)
 	}
 	if containerState != "running" {
 		res.Reason = "designated writer PostgreSQL container " + containerState + "; database unavailable"
+		if localOnly {
+			return res, e.pauseLocalLease(ctx, &res)
+		}
 		return res, e.selfFence(ctx, &res)
 	}
 	st, err := pgctl.GetStatus(ctx, x)
 	if err != nil {
 		res.Reason = "database unreachable: " + err.Error()
+		if localOnly {
+			return res, e.pauseLocalLease(ctx, &res)
+		}
 		return res, e.selfFence(ctx, &res)
 	}
 	if st.InRecovery {
 		res.Reason = "registered writer database is in recovery: self-fencing"
 		return res, e.selfFence(ctx, &res)
 	}
-	if st.TxReadOnly {
-		res.Reason = "database is fenced read-only; manual recovery is required"
+	if localOnly {
+		marker, err := nodeexec.Output(ctx, x, demotionStateScript)
+		if err != nil || (marker != "clear" && marker != "demoted") {
+			res.Reason = "cannot verify PostgreSQL demotion marker"
+			return res, e.pauseLocalLease(ctx, &res)
+		}
+		if marker == "demoted" {
+			res.Reason = "PostgreSQL has an explicit demotion marker"
+			return res, e.selfFence(ctx, &res)
+		}
+	}
+	if st.TxReadOnly || st.EffectiveReadOnly {
+		res.Reason = "database reports read-only; manual recovery is required"
+		if localOnly {
+			return res, e.pauseLocalLease(ctx, &res)
+		}
 		return res, e.selfFence(ctx, &res)
 	}
 	if e.Cluster.LeaseMode == cluster.LeaseModeStrict && len(e.Witnesses) < 3 {
@@ -121,11 +156,23 @@ func (e *Engine) Renew(ctx context.Context) (res RenewResult, err error) {
 			return res, e.selfFence(ctx, &res)
 		}
 	} else {
+		if err := e.checkLocalWriter(); err != nil {
+			res.Reason = "local writer authority changed before renewal: " + err.Error()
+			return res, e.selfFence(ctx, &res)
+		}
+		if ctx.Err() != nil {
+			res.Reason = "local writer probe budget expired before renewal"
+			return res, e.pauseLocalLease(ctx, &res)
+		}
 		res.Outcome = lease.Outcome{Granted: true, LocalOnly: true}
 	}
 	wctx, cancel := localCtx(ctx)
 	defer cancel()
 	if err := e.WriteLeaseFile(wctx, e.Self, res.Record); err != nil {
+		if localOnly {
+			res.Reason = "could not persist renewed local lease"
+			return res, errors.Join(fmt.Errorf("write writer.json: %w", err), e.pauseLocalLease(ctx, &res))
+		}
 		res.Reason = "could not persist renewed writer lease: self-fencing"
 		return res, errors.Join(fmt.Errorf("write writer.json: %w", err), e.selfFence(ctx, &res))
 	}
@@ -143,6 +190,7 @@ func localCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 func (e *Engine) selfFence(ctx context.Context, res *RenewResult) error {
+	res.FenceAttempted = true
 	ctx, cancel := localCtx(ctx)
 	defer cancel()
 	x, err := e.Exec(ctx, e.Self)
@@ -150,32 +198,94 @@ func (e *Engine) selfFence(ctx context.Context, res *RenewResult) error {
 		return err
 	}
 	var problems []error
-	if err := e.WriteLeaseFile(ctx, e.Self, lease.Record{WriterNode: e.Self, Epoch: e.Cluster.Epoch, LeaseExpiresAt: e.now()}); err != nil {
+	journal, journalErr := e.loadFenceJournal(res.Reason)
+	if journalErr != nil {
+		problems = append(problems, fmt.Errorf("open fence journal: %w", journalErr))
+	}
+	record := func() bool {
+		if journalErr != nil {
+			return false
+		}
+		if err := e.saveFenceJournal(journal); err != nil {
+			problems = append(problems, fmt.Errorf("update fence journal: %w", err))
+			return false
+		}
+		return true
+	}
+	expired := lease.Record{WriterNode: e.Self, Epoch: e.Cluster.Epoch, LeaseExpiresAt: e.now()}
+	if saved, err := lease.ReadFile(e.Layout(e.Self).WriterFile()); err == nil && saved.Epoch >= expired.Epoch && saved.WriterNode != "" {
+		// Preserve conflict evidence and monotonicity even when revoking this
+		// node's API lease from a stale registry.
+		expired.WriterNode, expired.Epoch = saved.WriterNode, saved.Epoch
+	}
+	if err := e.WriteLeaseFile(ctx, e.Self, expired); err != nil {
 		problems = append(problems, fmt.Errorf("expire API lease: %w", err))
+	} else {
+		journal.LeaseExpired = true
+		record()
 	}
 	state, stateErr := postgresContainerState(ctx, x)
 	if stateErr != nil {
 		problems = append(problems, fmt.Errorf("inspect PostgreSQL container: %w", stateErr))
 	}
-	if state == "running" {
-		if err := pgctl.SetDefaultReadOnly(ctx, x, true); err != nil {
-			problems = append(problems, fmt.Errorf("set PostgreSQL read-only: %w", err))
+	if journal.ReadOnlyPending && !journal.ReadOnlySet {
+		problems = append(problems, fmt.Errorf("prior PostgreSQL fence mutation was interrupted; operator verification required"))
+	}
+	if state == "running" && journalErr == nil && journal.Writer == e.Self && journal.Epoch == e.Cluster.Epoch && journal.PreviousSetting == nil {
+		rows, err := pgctl.Query(ctx, x, priorReadOnlySQL)
+		switch {
+		case err != nil:
+			problems = append(problems, fmt.Errorf("read prior PostgreSQL read-only setting: %w", err))
+		case len(rows) != 1 || len(rows[0]) != 6 || (rows[0][0] != "on" && rows[0][0] != "off") ||
+			rows[0][4] == "" || rows[0][5] == "":
+			problems = append(problems, fmt.Errorf("unexpected prior PostgreSQL read-only setting"))
+		default:
+			row := rows[0]
+			journal.PreviousSetting = &readOnlySetting{
+				Default: row[0], Source: row[1], SourceFile: row[2], AutoConfValue: row[3],
+				SystemIdentifier: row[4], Timeline: row[5],
+			}
+			if journal.PreviousSetting.Default == "off" && journal.PreviousSetting.AutoConfValue != "on" {
+				journal.ReadOnlyPending = true
+				if record() {
+					if err := pgctl.SetDefaultReadOnly(ctx, x, true); err != nil {
+						problems = append(problems, fmt.Errorf("set PostgreSQL read-only: %w", err))
+					} else {
+						journal.ReadOnlySet = true
+						record()
+					}
+				}
+			} else {
+				record()
+			}
 		}
-		// Read-only defaults do not revoke existing sessions. Stopping the services
-		// fences current connections without creating a durable demotion marker.
-		if _, err := nodeexec.Output(ctx, x, "docker stop -t 2 qabas1-postgres qabas1-minio >/dev/null"); err != nil {
-			problems = append(problems, fmt.Errorf("stop writer data services: %w", err))
-		}
-	} else if state == "" {
-		// An unknown Docker state is unsafe. Try to stop services, but never mark
-		// the data directory DEMOTED on a lease failure.
-		if _, err := nodeexec.Output(ctx, x, "docker stop -t 2 qabas1-postgres qabas1-minio >/dev/null"); err != nil {
-			problems = append(problems, fmt.Errorf("stop writer data services: %w", err))
-		}
+	}
+	// Expiring the API lease and changing the SQL default cannot end all
+	// existing connections. Stop both services when PostgreSQL may be active.
+	stop := "docker stop -t 2 qabas1-postgres qabas1-minio >/dev/null"
+	if state == "exited" || state == "dead" {
+		stop = "docker stop -t 2 qabas1-minio >/dev/null"
+	}
+	stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
+	defer stopCancel()
+	if _, err := nodeexec.Output(stopCtx, x, stop); err != nil {
+		problems = append(problems, fmt.Errorf("stop writer data services: %w", err))
+	} else {
+		journal.ServicesStopped = true
+		record()
 	}
 	res.Fenced = len(problems) == 0
 	return errors.Join(problems...)
 }
+
+const priorReadOnlySQL = `SELECT setting, source, COALESCE(sourcefile, ''),
+COALESCE((SELECT setting FROM pg_file_settings
+WHERE name = 'default_transaction_read_only'
+  AND sourcefile LIKE '%/postgresql.auto.conf'
+ORDER BY seqno DESC LIMIT 1), ''),
+(SELECT system_identifier FROM pg_control_system()),
+(SELECT timeline_id FROM pg_control_checkpoint())
+FROM pg_settings WHERE name = 'default_transaction_read_only';`
 
 func postgresContainerState(ctx context.Context, x nodeexec.Executor) (string, error) {
 	state, err := nodeexec.Output(ctx, x, "docker inspect -f '{{.State.Status}}' "+pgctl.Container)
