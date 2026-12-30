@@ -78,6 +78,42 @@ lease expiration and service stops. Roll back the binary only with the
 writer's state and timer accounted for. An older timer can trigger the
 original shutdown loop and does not interpret the fence journal.
 
+## Recover a journaled local-only writer
+
+Use this procedure on the enrolled writer, with direct physical standbys and
+no topology changes in progress. Keep application ingress in maintenance and
+keep direct PostgreSQL and MinIO write access isolated while staging. If fencing
+stopped the services, an operator must inspect the recorded fence and stage the
+existing PostgreSQL primary read-only, MinIO, and the API behind the expired
+lease. Stop the renewal timer temporarily during staging if it is repeating the
+fence, keeping the unit enabled. Leave the existing volume, setting, and lease
+files in place. Recovery restarts the enabled timer while holding the operations
+lock.
+
+1. Run `qabas dr lease recover` (add `--json` for the full report). This is a
+   read-only preflight. It checks the fence journal, the enrolled writer and
+   expired epoch, the API containers' lease mounts, MinIO, and migration
+   history. It checks each registered standby through its pinned SSH identity
+   and matching registry, recovery role, timeline, replay and physical slot.
+2. Run `qabas dr lease recover --apply --confirm <writer>` when the preflight
+   reports `ready`. Apply restores the one journaled PostgreSQL setting,
+   checks a new session and rolls back a temporary write. It preserves other
+   settings, archives the journal and renews the same writer epoch. A result
+   of `partial` means the operator should keep traffic isolated, inspect the
+   reported refusal and retry the preflight. An interrupted setting change
+   resumes only when the live policy matches one of the recorded states.
+3. Run `qabas dr lease recover --verify` without manual lease renewals running
+   in parallel. This observes three automatic timer renewals and checks API
+   readiness, migration history, PostgreSQL, MinIO, and standby replay
+   advancement. Restore ingress after it reports `verified`.
+
+Legacy fences without a journal, unfinished fence mutations, administrator
+read-only policies, mismatched timelines, conflicting or missing observations,
+relay and cascading topologies, and strict mode require operator escalation.
+Preserve the original configuration, lease, and fence audit for investigation.
+The local-only recovery procedure assumes the operator controls direct
+database and storage access and has isolated external writers during staging.
+
 ## References
 
 - [PostgreSQL synchronous replication and commit guarantees](https://www.postgresql.org/docs/16/warm-standby.html#SYNCHRONOUS-REPLICATION)
