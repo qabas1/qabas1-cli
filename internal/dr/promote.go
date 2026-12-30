@@ -72,10 +72,10 @@ func (e *Engine) Promote(ctx context.Context, target string, opt PromoteOptions)
 	old := e.Cluster.Primary()
 	f := e.Status(ctx)
 	if f.WriterReachable {
-		return nil, refuse("writer %s is reachable and writable; use `qabas dr switchover %s` (planned, no data loss)", old.Name, target)
+		return nil, refuse("writer %s still responds as a PostgreSQL primary; verify its state before planning a switchover to %s", old.Name, target)
 	}
 	if len(f.WriterSeenBy) > 0 {
-		return nil, refuse("writer %s is still reachable from %s; this is a partition, not an outage", old.Name, strings.Join(f.WriterSeenBy, ", "))
+		return nil, refuse("writer host %s responds to WireGuard pings from %s; verify the writer and fencing before recovery", old.Name, strings.Join(f.WriterSeenBy, ", "))
 	}
 	if f.LeaseValidQuorum {
 		return nil, refuse("a witness majority still grants %s a lease until %s; wait for it to expire", f.LeaseHolder, f.Lease.LeaseExpiresAt.Format(time.RFC3339))

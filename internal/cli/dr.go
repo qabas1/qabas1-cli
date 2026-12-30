@@ -132,16 +132,23 @@ func printFacts(cmd *cobra.Command, e *env, fa dr.Facts) {
 	fmt.Fprintf(out, "Observed from %s at %s\n", fa.Self, fa.At.Format(time.RFC3339))
 	fmt.Fprintf(out, "Writer: %s (epoch %d), PostgreSQL reachable as primary from %s: %v\n", fa.Writer, fa.Epoch, fa.Self, fa.WriterReachable)
 	fmt.Fprintf(out, "Lease mode: %s\n", fa.LeaseMode)
-	switch {
-	case fa.LeaseLocalOnly:
-		fmt.Fprintln(out, "Lease witnesses: none configured")
-	default:
+	if !fa.LeaseLocalOnly {
 		fmt.Fprintf(out, "Lease: %s epoch %d until %s (valid at quorum: %v)\n", fa.Lease.WriterNode, fa.Lease.Epoch, fa.Lease.LeaseExpiresAt.Format(time.RFC3339), fa.LeaseValidQuorum)
+	}
+	fmt.Fprintf(out, "Writer PostgreSQL [%s], container %s, authority %s, MinIO %s\n",
+		fa.WriterStatus.State, fa.WriterStatus.Container, fa.WriterStatus.Authority, fa.WriterStatus.MinIO)
+	if record := fa.WriterStatus.LocalLease; record != nil {
+		fmt.Fprintf(out, "Writer local lease: %s epoch %d until %s\n",
+			record.WriterNode, record.Epoch, record.LeaseExpiresAt.Format(time.RFC3339))
 	}
 	fmt.Fprintln(out)
 	rows := [][]string{}
 	for _, n := range fa.Nodes {
-		rows = append(rows, []string{n.Name, n.Role, n.Site, strconv.FormatBool(n.Reachable), n.Describe()})
+		detail := n.Describe()
+		if n.Postgres != nil {
+			detail += fmt.Sprintf(" (effective read-only: %t, default read-only: %t)", n.Postgres.EffectiveReadOnly, n.Postgres.TxReadOnly)
+		}
+		rows = append(rows, []string{n.Name, n.Role, n.Site, strconv.FormatBool(n.Reachable), detail})
 	}
 	_ = output.Table(out, []string{"NODE", "ROLE", "SITE", "REACHABLE", "DETAIL"}, rows)
 
