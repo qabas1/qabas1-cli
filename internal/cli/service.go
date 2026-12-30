@@ -181,16 +181,21 @@ func runServiceControl(f *flags, opt serviceControl) error {
 		rt := newRuntime()
 		switch opt.action {
 		case "up":
-			if err := rt.UpService(e.Paths, env, opt.service, opt.build, opt.detach); err != nil {
-				return err
-			}
-			if err := rt.EnsureEdgeNetwork(env); err != nil {
-				return err
-			}
-			if opt.service == "" && opt.detach && !replicaStack {
-				if err := refreshPrimaryHBA(e); err != nil {
+			if err := withLocalWriterLeaseRenewal(e, func() error {
+				if err := rt.UpService(e.Paths, env, opt.service, opt.build, opt.detach); err != nil {
 					return err
 				}
+				if err := rt.EnsureEdgeNetwork(env); err != nil {
+					return err
+				}
+				if opt.service == "" && opt.detach && !replicaStack {
+					if err := refreshPrimaryHBA(e); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				return err
 			}
 		case "down":
 			if err := rt.DownService(e.Paths, env, opt.service); err != nil {
