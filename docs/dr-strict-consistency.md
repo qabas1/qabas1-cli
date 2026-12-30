@@ -53,6 +53,31 @@ one. The Deploy `scripts/dr-drill.sh` checks that expect
 need to consume the explicit writer service state before running against
 this status contract.
 
+## Local-only renewal during startup
+
+The local-only timer checks the enrolled node, current registry and local
+writer record before granting a fresh API lease. Docker or SQL unavailability
+on the same enrolled writer and epoch expires the API lease without stopping
+PostgreSQL or MinIO. The next timer pass retries. A confirmed read-only setting
+on an otherwise authorized writer also keeps the API lease expired.
+
+A real fence records its reason, node, epoch, prior PostgreSQL setting and
+step results in `<state-dir>/dr-audit/lease-fence.json`. A pending setting
+change without confirmation requires operator verification. Preserve this
+file and the current PostgreSQL configuration while investigating a fence.
+An older fence without provenance cannot establish whether PostgreSQL's
+read-only setting belongs to the CLI or to an administrator.
+
+Before releasing a change to this path, use disposable HQ and DR1 nodes to
+exercise cold boot, slow startup, Compose recreation and overlapping timer
+and deploy runs. Verify that startup leaves both data services available and
+that the API remains gated until renewal. Check three automatic renewals,
+an application transaction with rollback, MinIO health and advancing DR
+replay. Interrupt real fencing between steps and verify the journal, API
+lease expiration and service stops. Roll back the binary only with the
+writer's state and timer accounted for. An older timer can trigger the
+original shutdown loop and does not interpret the fence journal.
+
 ## References
 
 - [PostgreSQL synchronous replication and commit guarantees](https://www.postgresql.org/docs/16/warm-standby.html#SYNCHRONOUS-REPLICATION)

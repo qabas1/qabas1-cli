@@ -159,7 +159,8 @@ func TestRenewSelfFencesOnNewerEpoch(t *testing.T) {
 		_, _, _ = w.Propose(ctx, lease.Record{WriterNode: "dr1", Epoch: 4, LeaseExpiresAt: time.Now().Add(time.Minute)})
 		ws = append(ws, w)
 	}
-	hq := nodeexec.NewFake("hq").OnOut("docker inspect -f", "running\n").OnOut("pg_is_in_recovery()", writerRow)
+	hq := nodeexec.NewFake("hq").OnOut("docker inspect -f", "running\n").OnOut("pg_is_in_recovery()", writerRow).
+		OnOut("FROM pg_settings WHERE name", "off|default|||73|3")
 	e := newDR(t, map[string]*nodeexec.Fake{"hq": hq}, ws)
 	e.Self = "hq"
 	if _, err := cluster.EnsureSecret(e.Paths, cluster.SharedScope, cluster.SecretReplicationPassword); err != nil {

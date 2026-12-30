@@ -2,7 +2,9 @@ package dr
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +23,18 @@ type ctxExec struct {
 	hang string
 }
 
+type renewalProbeExec struct {
+	nodeexec.Executor
+	onReady func()
+}
+
+func (x renewalProbeExec) Run(ctx context.Context, script string, stdin io.Reader) (nodeexec.Result, error) {
+	if script == demotionStateScript {
+		x.onReady()
+	}
+	return x.Executor.Run(ctx, script, stdin)
+}
+
 func (c ctxExec) Run(ctx context.Context, script string, stdin io.Reader) (nodeexec.Result, error) {
 	if c.hang != "" && strings.Contains(script, c.hang) {
 		<-ctx.Done()
@@ -37,6 +51,8 @@ func (c ctxExec) Run(ctx context.Context, script string, stdin io.Reader) (nodee
 func leaseWriter(t *testing.T, hq *nodeexec.Fake, hang string) *Engine {
 	t.Helper()
 	hq.OnOut("docker inspect -f", "running\n")
+	hq.OnOut("FROM pg_settings WHERE name", "off|default|||73|3")
+	hq.OnOut(demotionStateScript, "clear")
 	e := newDR(t, nil, nil)
 	e.Self = "hq"
 	for _, name := range []string{"a", "b", "c"} {
@@ -100,8 +116,11 @@ func TestRenewStoppedPostgresExpiresLeaseWithoutDemotion(t *testing.T) {
 	if err != nil || !res.Fenced || !strings.Contains(res.Reason, "container exited") {
 		t.Fatalf("stopped writer must have a causal failure: %+v %v", res, err)
 	}
-	if hq.Ran("pg_is_in_recovery()") || hq.Ran("default_transaction_read_only = on") || hq.Ran("docker stop -t 2") || hq.Ran("qabas.DEMOTED") {
-		t.Fatal("stopped container must not receive SQL, stop, or demotion operations")
+	if hq.Ran("pg_is_in_recovery()") || hq.Ran("default_transaction_read_only = on") || hq.Ran("docker stop -t 2 qabas1-postgres") || hq.Ran("qabas.DEMOTED") {
+		t.Fatal("stopped PostgreSQL container must not receive SQL, stop, or demotion operations")
+	}
+	if !hq.Ran("docker stop -t 2 qabas1-minio") {
+		t.Fatal("strict fencing must stop MinIO even when PostgreSQL is already stopped")
 	}
 	if !strings.Contains(hq.Files[e.Layout("hq").WriterFile()], `"writerNode": "hq"`) {
 		t.Fatal("local API lease was not expired")
@@ -111,10 +130,7 @@ func TestRenewStoppedPostgresExpiresLeaseWithoutDemotion(t *testing.T) {
 func TestRenewLocalOnlyRequiresExplicitMode(t *testing.T) {
 	hq := nodeexec.NewFake("hq").OnOut("pg_is_in_recovery()", writerRow)
 	e := leaseWriter(t, hq, "")
-	e.Witnesses = nil
-	e.Cluster.Witnesses = nil
-	e.Cluster.LeaseMode = cluster.LeaseModeLocalOnly
-	e.DurabilityProof = nil
+	enrollLocalWriter(t, e)
 	res, err := e.Renew(context.Background())
 	if err != nil || !res.Renewed || !res.Outcome.LocalOnly || !res.Outcome.Granted {
 		t.Fatalf("explicit local-only renewal: %+v %v", res, err)
@@ -126,6 +142,157 @@ func TestRenewLocalOnlyRequiresExplicitMode(t *testing.T) {
 	res, err = e.Renew(context.Background())
 	if err != nil || res.Renewed || !res.Fenced || !strings.Contains(res.Reason, "lease policy invalid") {
 		t.Fatalf("legacy implicit mode must fence: %+v %v", res, err)
+	}
+}
+
+func enrollLocalWriter(t *testing.T, e *Engine) {
+	t.Helper()
+	e.Witnesses = nil
+	e.Cluster.Witnesses = nil
+	e.Cluster.LeaseMode = cluster.LeaseModeLocalOnly
+	e.DurabilityProof = nil
+	if err := cluster.Save(e.Paths, e.Cluster); err != nil {
+		t.Fatal(err)
+	}
+	l := e.Layout(e.Self)
+	if err := lease.WriteFile(l.WriterFile(), lease.Record{WriterNode: e.Self, Epoch: e.Cluster.Epoch, LeaseExpiresAt: e.now().Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(l.NodeEnvFile(), []byte("QABAS_NODE="+e.Self+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLocalOnlyRenewRetainsServicesDuringStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		configure func(*nodeexec.Fake)
+		hang      string
+	}{
+		{"postgres starting", func(f *nodeexec.Fake) {
+			f.On("pg_is_in_recovery()", nodeexec.Result{ExitCode: 2, Stderr: "57P03: the database system is starting up"})
+		}, ""},
+		{"compose recreation", func(f *nodeexec.Fake) {
+			f.OnOut("docker inspect -f", "restarting")
+		}, ""},
+		{"docker inspect deadline", func(*nodeexec.Fake) {}, "docker inspect -f"},
+		{"administrator read-only", func(f *nodeexec.Fake) {
+			f.OnOut("pg_is_in_recovery()", strings.TrimSuffix(writerRow, "off")+"on")
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hq := nodeexec.NewFake("hq")
+			tc.configure(hq)
+			e := leaseWriter(t, hq, tc.hang)
+			enrollLocalWriter(t, e)
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			res, err := e.Renew(ctx)
+			if err != nil || res.Renewed || res.FenceAttempted {
+				t.Fatalf("startup should expire the API lease without fencing data services: %+v, %v", res, err)
+			}
+			var expired lease.Record
+			if err := json.Unmarshal([]byte(hq.Files[e.Layout(e.Self).WriterFile()]), &expired); err != nil ||
+				expired.Valid(e.now()) || expired.WriterNode != e.Self || expired.Epoch != e.Cluster.Epoch {
+				t.Fatalf("API lease not expired with original writer/epoch: %+v, %v", expired, err)
+			}
+			if hq.Ran("ALTER SYSTEM") || hq.Ran("docker stop") {
+				t.Fatal("startup or read-only policy triggered a persistent fence")
+			}
+			e.Reconnect(e.Self)
+			fresh := nodeexec.NewFake("hq").OnOut("docker inspect -f", "running").
+				OnOut("pg_is_in_recovery()", writerRow).OnOut(demotionStateScript, "clear")
+			e.Connect = func(context.Context, cluster.Node) (nodeexec.Executor, error) { return fresh, nil }
+			for i := 0; i < 3; i++ {
+				res, err := e.Renew(context.Background())
+				if err != nil || !res.Renewed || res.FenceAttempted {
+					t.Fatalf("post-startup renewal %d: %+v, %v", i+1, res, err)
+				}
+			}
+		})
+	}
+}
+
+func TestLocalOnlyRenewFencesConflictingEpochAndRetainsJournal(t *testing.T) {
+	hq := nodeexec.NewFake("hq").OnOut("pg_is_in_recovery()", writerRow)
+	e := leaseWriter(t, hq, "")
+	enrollLocalWriter(t, e)
+	path := e.Layout(e.Self).WriterFile()
+	if err := lease.WriteFile(path, lease.Record{WriterNode: e.Self, Epoch: e.Cluster.Epoch + 1}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.Renew(context.Background())
+	if err != nil || !res.Fenced || res.Renewed {
+		t.Fatalf("higher local epoch must fence: %+v, %v", res, err)
+	}
+	var expired lease.Record
+	if err := json.Unmarshal([]byte(hq.Files[path]), &expired); err != nil || expired.Epoch != e.Cluster.Epoch+1 || expired.Valid(e.now()) {
+		t.Fatalf("fencing must preserve the conflicting epoch: %+v, %v", expired, err)
+	}
+	j, err := e.loadFenceJournal("")
+	if err != nil || !j.LeaseExpired || !j.ReadOnlySet || !j.ServicesStopped || j.PreviousSetting == nil || j.PreviousSetting.SystemIdentifier != "73" {
+		t.Fatalf("incomplete fence evidence: %+v, %v", j, err)
+	}
+	if err := lease.WriteFile(path, lease.Record{WriterNode: e.Self, Epoch: e.Cluster.Epoch}); err != nil {
+		t.Fatal(err)
+	}
+	res, err = e.Renew(context.Background())
+	if err != nil || res.Renewed || !strings.Contains(res.Reason, "fence journal") {
+		t.Fatalf("a rewritten lease must not clear the recorded fence: %+v, %v", res, err)
+	}
+	count := 0
+	for _, cmd := range hq.Log {
+		if strings.Contains(cmd, "ALTER SYSTEM") {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected one persistent fence mutation, got %d", count)
+	}
+}
+
+func TestFenceJournalDoesNotRetryAnUnconfirmedSettingMutation(t *testing.T) {
+	hq := nodeexec.NewFake("hq").On("ALTER SYSTEM", nodeexec.Result{ExitCode: 1, Stderr: "timed out"})
+	e := leaseWriter(t, hq, "")
+	e.Witnesses = nil
+	res, err := e.Renew(context.Background())
+	if err == nil || res.Renewed || !res.FenceAttempted {
+		t.Fatalf("ambiguous mutation was treated as success: %+v, %v", res, err)
+	}
+	j, err := e.loadFenceJournal("")
+	if err != nil || !j.ReadOnlyPending || j.ReadOnlySet || !j.LeaseExpired || !j.ServicesStopped {
+		t.Fatalf("fence must record uncertain SQL mutation and completed steps: %+v, %v", j, err)
+	}
+	res, err = e.Renew(context.Background())
+	if err == nil || res.Renewed || !strings.Contains(err.Error(), "interrupted") {
+		t.Fatalf("retry must keep the fence and report the uncertainty: %+v, %v", res, err)
+	}
+	count := 0
+	for _, cmd := range hq.Log {
+		if strings.Contains(cmd, "ALTER SYSTEM") {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("uncertain SQL mutation repeated: count %d", count)
+	}
+}
+
+func TestLocalOnlyRenewRechecksEpochAfterReadinessProbe(t *testing.T) {
+	hq := nodeexec.NewFake("hq").OnOut("pg_is_in_recovery()", writerRow)
+	e := leaseWriter(t, hq, "")
+	enrollLocalWriter(t, e)
+	e.Connect = func(context.Context, cluster.Node) (nodeexec.Executor, error) {
+		return renewalProbeExec{Executor: hq, onReady: func() {
+			path := e.Layout(e.Self).WriterFile()
+			if err := lease.WriteFile(path, lease.Record{WriterNode: e.Self, Epoch: e.Cluster.Epoch + 1}); err != nil {
+				t.Fatal(err)
+			}
+		}}, nil
+	}
+	res, err := e.Renew(context.Background())
+	if err != nil || res.Renewed || !res.Fenced || !strings.Contains(res.Reason, "changed before renewal") {
+		t.Fatalf("authority changed during the probes: %+v, %v", res, err)
 	}
 }
 

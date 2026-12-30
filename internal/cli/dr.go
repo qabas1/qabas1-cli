@@ -16,6 +16,7 @@ import (
 	"github.com/qabas1/qabas1-cli/internal/dr"
 	"github.com/qabas1/qabas1-cli/internal/exitcode"
 	"github.com/qabas1/qabas1-cli/internal/lease"
+	"github.com/qabas1/qabas1-cli/internal/lock"
 	"github.com/qabas1/qabas1-cli/internal/nodestack"
 	"github.com/qabas1/qabas1-cli/internal/output"
 	"github.com/spf13/cobra"
@@ -412,6 +413,19 @@ func newDRLeaseCmd(f *flags) *cobra.Command {
 		Short: "Renew the writer lease once (the timer runs this)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e := load(f)
+			c, err := e.cluster()
+			if err != nil {
+				return err
+			}
+			if c.LeaseMode == cluster.LeaseModeLocalOnly {
+				// A local-only timer can retry after a deploy. Do not interrupt
+				// the holder to run a readiness check.
+				l, err := lock.Acquire(e.Paths.LockPath, lock.Info{Limit: 25 * time.Second})
+				if err != nil {
+					return fmt.Errorf("defer local lease renewal: %w", err)
+				}
+				defer l.Release()
+			}
 			de, _, err := drEngine(cmd, e, true)
 			if err != nil {
 				return err
@@ -419,12 +433,19 @@ func newDRLeaseCmd(f *flags) *cobra.Command {
 			defer de.Close()
 			ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
 			defer cancel()
+			if de.Cluster.LeaseMode == cluster.LeaseModeLocalOnly && c.LeaseMode != cluster.LeaseModeLocalOnly {
+				return fmt.Errorf("lease policy changed before renewal; retry under the operations lock")
+			}
 			res, err := de.Renew(ctx)
+			if res.FenceAttempted {
+				auditErr := err
+				if err != nil {
+					auditErr = fmt.Errorf("%s: %w", res.Reason, err)
+				}
+				audit(e, "dr-self-fence", de.Self, "", auditErr, res.Reason)
+			}
 			if err != nil {
 				return wrapErr(fmt.Errorf("lease renewal on %s (%s): %w", de.Self, res.Reason, err))
-			}
-			if res.Fenced {
-				audit(e, "dr-self-fence", de.Self, "", nil, res.Reason)
 			}
 			for _, w := range res.Warnings {
 				fmt.Fprintf(e.Out.Err, "warning: %s\n", w)
