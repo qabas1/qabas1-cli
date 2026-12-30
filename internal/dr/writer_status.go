@@ -80,6 +80,16 @@ func (e *Engine) writerAuthority(f Facts, local lease.Record) string {
 	if !local.Valid(now) {
 		return "expired"
 	}
+	if f.FixedWriter != "" {
+		if e.Self == f.FixedWriter && e.fixedWriterIdentity() == nil {
+			for _, n := range f.Nodes {
+				if n.Name == f.FixedWriter && n.Postgres != nil && n.Postgres.SystemID == e.Cluster.FixedWriter.SystemIdentifier {
+					return "valid"
+				}
+			}
+		}
+		return "unknown"
+	}
 	if err := e.Cluster.ValidateLeaseMode(f.LeaseMode); err != nil {
 		return "unknown"
 	}

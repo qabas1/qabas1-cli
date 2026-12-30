@@ -60,6 +60,9 @@ func RemoveInviteFile(p paths.Paths, node string) error {
 // one-time join script that runs on it. The node's temporary WireGuard key is the only
 // secret in the script; NETWORK replaces it with a key generated on the node.
 func (e *Engine) Invite(ctx context.Context, opt InviteOptions) (*Invite, error) {
+	if err := e.Cluster.RefuseWriterTransition(); err != nil {
+		return nil, fmt.Errorf("fixed-writer replicas require separately provisioned standby credentials and overlays: %w", err)
+	}
 	name := opt.Node.Name
 	if err := cluster.ValidateNodeName(name); err != nil {
 		return nil, err

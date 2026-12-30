@@ -44,6 +44,9 @@ type ActionResult struct {
 // Promote turns a standby into the writer while the old writer is DOWN. It refuses when
 // the old writer is reachable (use Switchover) or still holds a witness-majority lease.
 func (e *Engine) Promote(ctx context.Context, target string, opt PromoteOptions) (*ActionResult, error) {
+	if err := e.Cluster.RefuseWriterTransition(); err != nil {
+		return nil, refuse("%v", err)
+	}
 	if e.Cluster.LeaseMode != cluster.LeaseModeStrict {
 		return nil, refuse("cross-node promotion requires explicit strict lease mode")
 	}
@@ -202,6 +205,9 @@ type SwitchoverOptions struct {
 // verifier must establish acknowledged PostgreSQL and MinIO writes on target
 // before this operation may proceed.
 func (e *Engine) Switchover(ctx context.Context, target string, opt SwitchoverOptions) (*ActionResult, error) {
+	if err := e.Cluster.RefuseWriterTransition(); err != nil {
+		return nil, refuse("%v", err)
+	}
 	if e.Cluster.LeaseMode != cluster.LeaseModeStrict {
 		return nil, refuse("cross-node switchover requires explicit strict lease mode")
 	}
@@ -320,6 +326,9 @@ type RejoinOptions struct {
 // Rejoin turns a former writer (now registered as standby) into a streaming standby of
 // the current writer with pg_rewind (or a full re-seed with Rebuild).
 func (e *Engine) Rejoin(ctx context.Context, name string, opt RejoinOptions) error {
+	if err := e.Cluster.RefuseWriterTransition(); err != nil {
+		return refuse("%v", err)
+	}
 	n := e.Cluster.Node(name)
 	w := e.Cluster.Primary()
 	if n == nil || w == nil {
@@ -406,6 +415,9 @@ func (e *Engine) Rejoin(ctx context.Context, name string, opt RejoinOptions) err
 // Failback returns the writer role to a former writer: rejoin it if needed, then a
 // planned switchover to it.
 func (e *Engine) Failback(ctx context.Context, name string, opt SwitchoverOptions, rj RejoinOptions) (*ActionResult, error) {
+	if err := e.Cluster.RefuseWriterTransition(); err != nil {
+		return nil, refuse("%v", err)
+	}
 	n := e.Cluster.Node(name)
 	if n == nil {
 		return nil, refuse("node %q is not registered", name)

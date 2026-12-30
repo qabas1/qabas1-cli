@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/qabas1/qabas1-cli/internal/backup"
+	"github.com/qabas1/qabas1-cli/internal/cluster"
 	"github.com/qabas1/qabas1-cli/internal/compose"
 	"github.com/qabas1/qabas1-cli/internal/exitcode"
 	"github.com/qabas1/qabas1-cli/internal/output"
@@ -524,6 +526,11 @@ and passwords come from the restored database.
 				}
 			}
 			return e.withLock(func() error {
+				if c, err := cluster.Load(e.Paths); err == nil && c.LeaseMode == cluster.LeaseModeFixedWriter {
+					return fmt.Errorf("fixed-writer restores require an isolated recovery and reprovisioning procedure")
+				} else if err != nil && !errors.Is(err, cluster.ErrNotFound) {
+					return fmt.Errorf("verify cluster policy before restore: %w", err)
+				}
 				st, err := state.Load(e.Paths)
 				if err != nil {
 					return err
