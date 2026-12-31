@@ -242,6 +242,39 @@ func (e *Engine) SyncAll(ctx context.Context, opt SyncOptions) map[string]error 
 	return res
 }
 
+// RemoveOrphanSlot only releases WAL retained for an unregistered standby.
+// Select and drop in one statement so a newly active slot cannot be dropped.
+func (e *Engine) RemoveOrphanSlot(ctx context.Context, name string) error {
+	if err := cluster.ValidateNodeName(name); err != nil {
+		return err
+	}
+	if e.Cluster.Node(name) != nil {
+		return fmt.Errorf("node %q is still registered", name)
+	}
+	w, err := e.writer()
+	if err != nil {
+		return err
+	}
+	if e.Self != w.Name || e.Cluster.Writer != w.Name {
+		return fmt.Errorf("run orphan slot cleanup on the registered writer %s", w.Name)
+	}
+	x, err := e.Exec(ctx, w.Name)
+	if err != nil {
+		return err
+	}
+	slot := cluster.SlotName(name)
+	rows, err := pgctl.Query(ctx, x, fmt.Sprintf(`SELECT slot_name, pg_drop_replication_slot(slot_name)
+FROM pg_replication_slots WHERE slot_name = %s AND slot_type = 'physical'
+AND NOT active AND NOT pg_is_in_recovery();`, pgctl.Literal(slot)))
+	if err != nil {
+		return fmt.Errorf("drop orphan slot %s: %w", slot, err)
+	}
+	if len(rows) != 1 || rows[0][0] != slot {
+		return fmt.Errorf("no inactive physical slot %s on the primary", slot)
+	}
+	return nil
+}
+
 // RemoveOptions tunes Remove.
 type RemoveOptions struct {
 	// PurgeData deletes the replica's docker volumes (database copy, objects).
@@ -298,18 +331,24 @@ func (e *Engine) Remove(ctx context.Context, name string, opt RemoveOptions) []e
 		if err := e.UnlinkStorage(ctx, up.Name, name); err != nil {
 			warns = append(warns, fmt.Errorf("minio rule on %s: %w", up.Name, err))
 		}
-		if ux, err := e.Exec(ctx, up.Name); err == nil {
-			if err := pgctl.DropSlot(ctx, ux, cluster.SlotName(name)); err != nil {
-				warns = append(warns, fmt.Errorf("slot on %s: %w", up.Name, err))
-			}
+		ux, err := e.Exec(ctx, up.Name)
+		if err == nil {
+			err = pgctl.DropSlot(ctx, ux, cluster.SlotName(name))
+		}
+		if err != nil {
+			warns = append(warns, fmt.Errorf("slot on %s: %w", up.Name, err))
 		}
 	}
-	if err := e.Cluster.Remove(name); err != nil {
+	// Publish the in-memory removal only after the registry is durable.
+	next := *e.Cluster
+	next.Nodes = append([]cluster.Node(nil), e.Cluster.Nodes...)
+	if err := next.Remove(name); err != nil {
 		return append(warns, err)
 	}
-	if err := cluster.Save(e.Paths, e.Cluster); err != nil {
+	if err := cluster.Save(e.Paths, &next); err != nil {
 		return append(warns, err)
 	}
+	*e.Cluster = next
 	warns = append(warns, e.SyncMesh(ctx)...)
 	for _, o := range e.Cluster.Nodes {
 		if err := e.WriteHBA(ctx, o.Name); err != nil {

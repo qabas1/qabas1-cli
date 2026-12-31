@@ -16,6 +16,7 @@ import (
 	"github.com/qabas1/qabas1-cli/internal/dr"
 	"github.com/qabas1/qabas1-cli/internal/exitcode"
 	"github.com/qabas1/qabas1-cli/internal/guide"
+	"github.com/qabas1/qabas1-cli/internal/nodeexec"
 	"github.com/qabas1/qabas1-cli/internal/output"
 	"github.com/qabas1/qabas1-cli/internal/replica"
 	"github.com/qabas1/qabas1-cli/internal/sshx"
@@ -60,6 +61,7 @@ writers; schema and data arrive through WAL.`,
 		newReplicaVerifyCmd(f),
 		newReplicaSyncCmd(f),
 		newReplicaRemoveCmd(f),
+		newReplicaStorageRulesCmd(f),
 	)
 	return cmd
 }
@@ -769,8 +771,37 @@ func syncReplicas(ctx context.Context, e *env, re *replica.Engine, names []strin
 	return nil
 }
 
+func newReplicaStorageRulesCmd(f *flags) *cobra.Command {
+	return &cobra.Command{
+		Use:   "storage-rules",
+		Short: "List the writer's MinIO replication rules, including unregistered targets",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e := load(f)
+			c, err := e.cluster()
+			if err != nil {
+				return err
+			}
+			re, err := e.newReplicaEngine(c, engineOpts{offline: true})
+			if err != nil {
+				return err
+			}
+			defer re.Close()
+			if re.Self != c.Writer {
+				return fmt.Errorf("run storage-rules on writer %s", c.Writer)
+			}
+			rules, err := re.MC(cmd.Context(), c.Writer, nil, "mc replicate ls "+nodeexec.Quote("local/"+re.Bucket()))
+			if err != nil {
+				return err
+			}
+			e.Out.Printf("%s\n", rules)
+			return nil
+		},
+	}
+}
+
 func newReplicaRemoveCmd(f *flags) *cobra.Command {
-	var purge, force bool
+	var purge, force, orphanSlot bool
 	cmd := &cobra.Command{
 		Use:               "rm <name>",
 		Aliases:           []string{"remove"},
@@ -779,29 +810,62 @@ func newReplicaRemoveCmd(f *flags) *cobra.Command {
 		ValidArgsFunction: completeReplicaNodes,
 		Example: `  sudo qabas replica rm dr1
   sudo qabas replica rm dr1 --purge-data -y
-  sudo qabas replica rm dead-node --force -y        # node unreachable`,
+  sudo qabas replica rm dead-node --force -y        # node unreachable
+  sudo qabas replica rm laptop --orphan-slot        # inactive writer slot only`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e := load(f)
+			if err := cluster.ValidateNodeName(args[0]); err != nil {
+				return err
+			}
+			before, err := e.cluster()
+			if err != nil {
+				return err
+			}
+			node := before.Node(args[0])
+			if orphanSlot && node != nil {
+				return fmt.Errorf("node %q is still registered", args[0])
+			}
+			if !orphanSlot && node == nil {
+				return fmt.Errorf("node %q is not registered; use --orphan-slot only for an abandoned inactive PostgreSQL slot", args[0])
+			}
+			prompt := fmt.Sprintf("Detach replica %s (its stack stops; shared secrets are wiped there)?", args[0])
+			if orphanSlot {
+				prompt = fmt.Sprintf("Drop inactive PostgreSQL slot %s on %s and release its retained WAL? The old standby may need a new base backup.", cluster.SlotName(args[0]), before.Writer)
+			}
+			if purge {
+				prompt = fmt.Sprintf("Detach %s and DELETE its local data volumes?", args[0])
+			}
+			// A human prompt must not block the writer lease timer.
+			if err := e.confirm(prompt); err != nil {
+				return err
+			}
+			if e.flags.DryRun {
+				return nil
+			}
 			return e.withLock(func() error {
 				c, err := e.cluster()
 				if err != nil {
 					return err
 				}
-				prompt := fmt.Sprintf("Detach replica %s (its stack stops; shared secrets are wiped there)?", args[0])
-				if purge {
-					prompt = fmt.Sprintf("Detach %s and DELETE its local data volumes?", args[0])
-				}
-				if err := e.confirm(prompt); err != nil {
-					return err
-				}
-				if e.flags.DryRun {
-					return nil
+				current := c.Node(args[0])
+				if c.Writer != before.Writer || c.Epoch != before.Epoch || (current == nil) != (node == nil) ||
+					(current != nil && *current != *node) {
+					return fmt.Errorf("writer or replica changed during confirmation; retry removal")
 				}
 				re, err := e.newReplicaEngine(c, engineOpts{identity: identityFlag(cmd)})
 				if err != nil {
 					return err
 				}
 				defer re.Close()
+				if orphanSlot {
+					err := re.RemoveOrphanSlot(cmd.Context(), args[0])
+					audit(e, "replica-remove-orphan-slot", c.Writer, args[0], err, "")
+					if err != nil {
+						return err
+					}
+					e.Out.Printf("dropped inactive PostgreSQL slot %s on %s\n", cluster.SlotName(args[0]), c.Writer)
+					return nil
+				}
 				warns := re.Remove(cmd.Context(), args[0], replica.RemoveOptions{PurgeData: purge, Force: force})
 				var msgs []string
 				for _, w := range warns {
@@ -821,6 +885,9 @@ func newReplicaRemoveCmd(f *flags) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&purge, "purge-data", false, "also delete the replica's docker volumes")
 	cmd.Flags().BoolVar(&force, "force", false, "remove from the registry even if the node is unreachable")
+	cmd.Flags().BoolVar(&orphanSlot, "orphan-slot", false, "drop only the unregistered replica's inactive physical slot on the writer")
+	cmd.MarkFlagsMutuallyExclusive("orphan-slot", "force")
+	cmd.MarkFlagsMutuallyExclusive("orphan-slot", "purge-data")
 	return cmd
 }
 

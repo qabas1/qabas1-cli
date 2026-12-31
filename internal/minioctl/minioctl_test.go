@@ -35,6 +35,9 @@ func TestReplicationRuleScriptsDoNotRequireTextUtilities(t *testing.T) {
 	}
 
 	remove := RemoveReplicationCommands("src", "qabasone", "10.66.0.2")
+	if strings.Contains(remove, "mc replicate ls src/qabasone 2>/dev/null || true") {
+		t.Fatal("a failed rule listing must not be treated as an empty list")
+	}
 	for _, forbidden := range []string{"grep", "sed"} {
 		if strings.Contains(remove, forbidden) {
 			t.Fatalf("remove script depends on unavailable %s:\n%s", forbidden, remove)

@@ -22,6 +22,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// Absorb short contention without taking over an operation. Leave room for
+// the 15s probe and 5s local write under systemd's 25s limit.
+func acquireRenewalLock(ctx context.Context, path string) (*lock.Lock, error) {
+	return lock.AcquireOrResolve(ctx, path, lock.Options{
+		Info: lock.Info{Limit: 25 * time.Second},
+		Wait: 4 * time.Second,
+		Poll: 100 * time.Millisecond,
+	})
+}
+
 func newDRCmd(f *flags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "dr",
@@ -423,9 +433,7 @@ func newDRLeaseCmd(f *flags) *cobra.Command {
 				return err
 			}
 			if c.LeaseMode == cluster.LeaseModeLocalOnly || c.LeaseMode == cluster.LeaseModeFixedWriter {
-				// A local-only timer can retry after a deploy. Do not interrupt
-				// the holder to run a readiness check.
-				l, err := lock.Acquire(e.Paths.LockPath, lock.Info{Limit: 25 * time.Second})
+				l, err := acquireRenewalLock(cmd.Context(), e.Paths.LockPath)
 				if err != nil {
 					return fmt.Errorf("defer local lease renewal: %w", err)
 				}

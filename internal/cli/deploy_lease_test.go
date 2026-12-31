@@ -1,11 +1,33 @@
 package cli
 
 import (
+	"context"
 	"errors"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/qabas1/qabas1-cli/internal/lock"
 )
+
+func TestRenewalLockWaitsForShortOperation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "qabas.lock")
+	held, err := lock.Acquire(path, lock.Info{Command: "qabas replica rm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	time.AfterFunc(150*time.Millisecond, func() { released <- held.Release() })
+	l, err := acquireRenewalLock(context.Background(), path)
+	if releaseErr := <-released; releaseErr != nil {
+		t.Fatal(releaseErr)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Release()
+}
 
 func TestRunWithPeriodicLeaseRenewal(t *testing.T) {
 	var renewals atomic.Int32

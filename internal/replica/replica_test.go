@@ -89,6 +89,33 @@ func newFixture(t *testing.T, preflight string) *fixture {
 	return &fixture{eng: eng, writer: w, replica: r, p: p}
 }
 
+func TestRemoveOrphanSlot(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, preflightOK)
+	for _, name := range []string{"hq", "bad_name", "../laptop"} {
+		if err := fx.eng.RemoveOrphanSlot(ctx, name); err == nil || len(fx.writer.Log) != 0 {
+			t.Fatalf("unsafe orphan cleanup for %q: %v", name, err)
+		}
+	}
+	if err := fx.eng.RemoveOrphanSlot(ctx, "laptop"); err == nil {
+		t.Fatal("missing or active slot must not report success")
+	}
+	fx.eng.Reconnect("hq")
+	fx.writer = nodeexec.NewFake("hq").OnOut("pg_drop_replication_slot", "qabas_replica_laptop|")
+	fx.eng.Connect = func(context.Context, cluster.Node) (nodeexec.Executor, error) { return fx.writer, nil }
+	if err := fx.eng.RemoveOrphanSlot(ctx, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"slot_name = 'qabas_replica_laptop'", "slot_type = 'physical'", "NOT active", "NOT pg_is_in_recovery()"} {
+		if !fx.writer.Ran(want) {
+			t.Fatalf("missing slot guard %q", want)
+		}
+	}
+	if fx.writer.Ran("mc replicate") || len(fx.replica.Log) != 0 {
+		t.Fatal("slot cleanup touched other services")
+	}
+}
+
 func TestAddProvisionsReadOnlyReplica(t *testing.T) {
 	fx := newFixture(t, preflightOK)
 	confirmed, leased := false, false

@@ -135,7 +135,7 @@ esac
 
 // RemoveReplicationCommands removes every rule on the bucket pointing at targetWGIP.
 func RemoveReplicationCommands(srcAlias, bucket, targetWGIP string) string {
-	return fmt.Sprintf(`rules=$(mc replicate ls %[1]s/%[2]s 2>/dev/null || true)
+	return fmt.Sprintf(`rules=$(mc replicate ls %[1]s/%[2]s)
 target_match=0
 total=0
 matched=0
