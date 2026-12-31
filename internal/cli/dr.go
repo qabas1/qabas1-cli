@@ -492,7 +492,16 @@ func newDRLeaseCmd(f *flags) *cobra.Command {
 			if lerr != nil {
 				e.Out.Printf("local writer.json: %v\n", lerr)
 			} else {
-				e.Out.Printf("local writer.json: %s epoch %d until %s (valid %v)\n", local.WriterNode, local.Epoch, local.LeaseExpiresAt.Format(time.RFC3339), local.Valid(time.Now()))
+				now := time.Now()
+				e.Out.Printf("local writer.json: %s epoch %d until %s (valid %v)\n", local.WriterNode, local.Epoch, local.LeaseExpiresAt.Format(time.RFC3339), local.Valid(now))
+				if c.LeaseMode == cluster.LeaseModeLocalOnly && !local.Valid(now) {
+					if local.RenewedAt.IsZero() {
+						e.Out.Printf("expired without a renewal timestamp (possible explicit pause or release)\n")
+					} else {
+						e.Out.Printf("last renewed %s, expired %s ago\n", local.RenewedAt.Format(time.RFC3339), now.Sub(local.LeaseExpiresAt).Truncate(time.Second))
+					}
+					e.Out.Printf("check renewal failures: journalctl -u qabas-dr-lease.service -n 60 --no-pager\n")
+				}
 			}
 			for _, v := range votes {
 				if v.Error != "" {

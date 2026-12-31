@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/qabas1/qabas1-cli/internal/cluster"
 	"github.com/qabas1/qabas1-cli/internal/lease"
+	"github.com/qabas1/qabas1-cli/internal/nodeexec"
 	"github.com/qabas1/qabas1-cli/internal/nodestack"
 	"github.com/qabas1/qabas1-cli/internal/pgctl"
 )
@@ -58,6 +60,44 @@ func (e *Engine) localWriterRecord() (lease.Record, error) {
 		return noRecord, fmt.Errorf("local writer lease owner or epoch does not match the registry")
 	}
 	return record, nil
+}
+
+// Retry an inconclusive local probe once inside the renewal budget. A stopped
+// container or a successful SQL observation is conclusive, even if unsafe.
+func writerStatus(ctx context.Context, x nodeexec.Executor, localOnly bool, res *RenewResult) (pgctl.Status, error) {
+	if !localOnly {
+		st, _, err := probeWriterStatus(ctx, x)
+		return st, err
+	}
+	first, cancel := context.WithTimeout(ctx, 6*time.Second)
+	status, retry, err := probeWriterStatus(first, x)
+	cancel()
+	if !retry || ctx.Err() != nil {
+		return status, err
+	}
+	res.Warnings = append(res.Warnings, "retrying local writer check: "+err.Error())
+	select {
+	case <-ctx.Done():
+		return pgctl.Status{}, ctx.Err()
+	case <-time.After(250 * time.Millisecond):
+	}
+	status, _, err = probeWriterStatus(ctx, x)
+	return status, err
+}
+
+func probeWriterStatus(ctx context.Context, x nodeexec.Executor) (status pgctl.Status, retry bool, err error) {
+	state, err := postgresContainerState(ctx, x)
+	if err != nil {
+		return pgctl.Status{}, true, fmt.Errorf("cannot inspect designated writer PostgreSQL container: %w", err)
+	}
+	if state != "running" {
+		return pgctl.Status{}, false, fmt.Errorf("designated writer PostgreSQL container %s; database unavailable", state)
+	}
+	st, err := pgctl.GetStatus(ctx, x)
+	if err != nil {
+		return pgctl.Status{}, true, fmt.Errorf("database unreachable: %w", err)
+	}
+	return st, false, nil
 }
 
 // pauseLocalLease gates API writes while leaving service readiness to Compose.

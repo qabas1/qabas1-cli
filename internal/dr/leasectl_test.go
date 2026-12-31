@@ -163,6 +163,47 @@ func enrollLocalWriter(t *testing.T, e *Engine) {
 	}
 }
 
+type flakyWriterProbe struct {
+	nodeexec.Executor
+	failOn string
+	failed bool
+}
+
+func (x *flakyWriterProbe) Run(ctx context.Context, script string, stdin io.Reader) (nodeexec.Result, error) {
+	if !x.failed && strings.Contains(script, x.failOn) {
+		x.failed = true
+		return nodeexec.Result{ExitCode: 1, Stderr: "temporary probe failure"}, nil
+	}
+	return x.Executor.Run(ctx, script, stdin)
+}
+
+func TestLocalOnlyRenewRetriesTransientProbeBeforeExpiring(t *testing.T) {
+	for _, probe := range []string{"docker inspect -f", "psql"} {
+		t.Run(probe, func(t *testing.T) {
+			hq := nodeexec.NewFake("hq").OnOut("pg_is_in_recovery()", writerRow)
+			e := leaseWriter(t, hq, "")
+			enrollLocalWriter(t, e)
+			path := e.Layout(e.Self).WriterFile()
+			if err := lease.WriteFile(path, lease.Record{WriterNode: e.Self, Epoch: e.Cluster.Epoch, LeaseExpiresAt: e.now().Add(time.Minute)}); err != nil {
+				t.Fatal(err)
+			}
+			x := &flakyWriterProbe{Executor: hq, failOn: probe}
+			e.Connect = func(context.Context, cluster.Node) (nodeexec.Executor, error) { return x, nil }
+			res, err := e.Renew(context.Background())
+			if err != nil || !res.Renewed || res.FenceAttempted || len(res.Warnings) != 1 {
+				t.Fatalf("expected recovery within one renewal: %+v, %v", res, err)
+			}
+			var record lease.Record
+			if err := json.Unmarshal([]byte(hq.Files[path]), &record); err != nil || !record.Valid(e.now()) {
+				t.Fatalf("expected valid writer lease: %+v, %v", record, err)
+			}
+			if strings.Count(strings.Join(hq.Scripts, "\n"), "mv -f ") != 1 || !hq.Ran(demotionStateScript) {
+				t.Fatalf("expected full readiness check and a single lease write: %v", hq.Scripts)
+			}
+		})
+	}
+}
+
 func TestLocalOnlyRenewRetainsServicesDuringStartup(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

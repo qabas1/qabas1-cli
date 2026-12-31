@@ -87,24 +87,9 @@ func (e *Engine) Renew(ctx context.Context) (res RenewResult, err error) {
 		res.Reason = "cannot establish absence of a persistent writer fence"
 		return res, e.selfFence(ctx, &res)
 	}
-	containerState, inspectErr := postgresContainerState(ctx, x)
-	if inspectErr != nil {
-		res.Reason = "cannot inspect designated writer PostgreSQL container: " + inspectErr.Error()
-		if localOnly {
-			return res, e.pauseLocalLease(ctx, &res)
-		}
-		return res, e.selfFence(ctx, &res)
-	}
-	if containerState != "running" {
-		res.Reason = "designated writer PostgreSQL container " + containerState + "; database unavailable"
-		if localOnly {
-			return res, e.pauseLocalLease(ctx, &res)
-		}
-		return res, e.selfFence(ctx, &res)
-	}
-	st, err := pgctl.GetStatus(ctx, x)
+	st, err := writerStatus(ctx, x, localOnly, &res)
 	if err != nil {
-		res.Reason = "database unreachable: " + err.Error()
+		res.Reason = err.Error()
 		if localOnly {
 			return res, e.pauseLocalLease(ctx, &res)
 		}
