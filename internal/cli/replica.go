@@ -16,7 +16,6 @@ import (
 	"github.com/qabas1/qabas1-cli/internal/dr"
 	"github.com/qabas1/qabas1-cli/internal/exitcode"
 	"github.com/qabas1/qabas1-cli/internal/guide"
-	"github.com/qabas1/qabas1-cli/internal/nodeexec"
 	"github.com/qabas1/qabas1-cli/internal/output"
 	"github.com/qabas1/qabas1-cli/internal/replica"
 	"github.com/qabas1/qabas1-cli/internal/sshx"
@@ -303,7 +302,7 @@ access at all join with ` + "`qabas replica invite`" + `.`,
 		ValidArgsFunction: completeReplicaNodes,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e := load(f)
-			return e.withLock(func() error {
+			return e.withRenewingLock(func() error {
 				c, err := loadOrInitCluster(e, writerName, writerEndpoint)
 				if err != nil {
 					return err
@@ -457,7 +456,7 @@ The script expires (--ttl). Expired, unused invites are revoked automatically.`,
 		ValidArgsFunction: completeReplicaNodes,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e := load(f)
-			return e.withLock(func() error {
+			return e.withRenewingLock(func() error {
 				c, err := e.cluster()
 				if err != nil {
 					return err
@@ -704,7 +703,7 @@ Replicas never run migrations; schema changes arrive through WAL.`,
 			if (len(args) == 0) == !all {
 				return exitcode.New(exitcode.InvalidInput, "pass a replica name or --all")
 			}
-			return e.withLock(func() error {
+			return e.withRenewingLock(func() error {
 				c, err := e.cluster()
 				if err != nil {
 					return err
@@ -772,7 +771,8 @@ func syncReplicas(ctx context.Context, e *env, re *replica.Engine, names []strin
 }
 
 func newReplicaStorageRulesCmd(f *flags) *cobra.Command {
-	return &cobra.Command{
+	var orphanIP string
+	cmd := &cobra.Command{
 		Use:   "storage-rules",
 		Short: "List the writer's MinIO replication rules, including unregistered targets",
 		Args:  cobra.NoArgs,
@@ -790,7 +790,37 @@ func newReplicaStorageRulesCmd(f *flags) *cobra.Command {
 			if re.Self != c.Writer {
 				return fmt.Errorf("run storage-rules on writer %s", c.Writer)
 			}
-			rules, err := re.MC(cmd.Context(), c.Writer, nil, "mc replicate ls "+nodeexec.Quote("local/"+re.Bucket()))
+			if cmd.Flags().Changed("remove-orphan") {
+				id, err := re.OrphanStorageRule(cmd.Context(), orphanIP)
+				if err != nil {
+					return err
+				}
+				if e.flags.DryRun {
+					e.Out.Printf("would remove MinIO replication rule %s targeting %s\n", id, orphanIP)
+					return nil
+				}
+				if err := e.confirm(fmt.Sprintf("Remove MinIO rule %s on %s for retired target %s?", id, c.Writer, orphanIP)); err != nil {
+					return err
+				}
+				return e.withRenewingLock(func() error {
+					current, err := e.cluster()
+					if err != nil {
+						return err
+					}
+					if current.Writer != c.Writer || current.Epoch != c.Epoch || current.Name != c.Name {
+						return fmt.Errorf("writer changed during confirmation; retry")
+					}
+					re.Cluster = current
+					err = re.RemoveOrphanStorageRule(cmd.Context(), orphanIP, id)
+					audit(e, "replica-remove-storage-rule", c.Writer, orphanIP, err, id)
+					if err != nil {
+						return err
+					}
+					e.Out.Printf("removed MinIO replication rule %s targeting %s\n", id, orphanIP)
+					return nil
+				})
+			}
+			rules, err := re.StorageRules(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -798,6 +828,8 @@ func newReplicaStorageRulesCmd(f *flags) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&orphanIP, "remove-orphan", "", "remove one rule targeting a retired, unregistered WireGuard IP")
+	return cmd
 }
 
 func newReplicaRemoveCmd(f *flags) *cobra.Command {
@@ -842,7 +874,7 @@ func newReplicaRemoveCmd(f *flags) *cobra.Command {
 			if e.flags.DryRun {
 				return nil
 			}
-			return e.withLock(func() error {
+			return e.withRenewingLock(func() error {
 				c, err := e.cluster()
 				if err != nil {
 					return err

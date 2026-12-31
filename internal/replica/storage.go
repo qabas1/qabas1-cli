@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -175,6 +176,80 @@ func (e *Engine) UnlinkStorage(ctx context.Context, src, dest string) error {
 		return nil
 	}
 	_, err := e.MC(ctx, src, nil, minioctl.RemoveReplicationCommands("local", e.Bucket(), d.WGIP))
+	return err
+}
+
+func (e *Engine) StorageRules(ctx context.Context) (string, error) {
+	return e.MC(ctx, e.Cluster.Writer, nil, "mc replicate ls "+nodeexec.Quote("local/"+e.Bucket()))
+}
+
+var storageRuleID = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+
+// Parse the same Remote Bucket / Rule ID pairs shown by storage-rules.
+// Fail closed on ambiguous output and never use a bucket-wide removal.
+func orphanRuleID(rules, target string) (string, error) {
+	var remote, id string
+	for _, line := range strings.Split(rules, "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "Remote Bucket":
+			if remote == target {
+				return "", fmt.Errorf("missing rule ID for %s", target)
+			}
+			remote = strings.TrimSpace(value)
+		case "Rule ID":
+			if remote == target {
+				if id != "" {
+					return "", fmt.Errorf("multiple rules for %s", target)
+				}
+				id = strings.TrimSpace(value)
+			}
+			remote = ""
+		}
+	}
+	if remote == target || !storageRuleID.MatchString(id) {
+		return "", fmt.Errorf("no unambiguous replication rule for %s", target)
+	}
+	return id, nil
+}
+
+func (e *Engine) OrphanStorageRule(ctx context.Context, ip string) (string, error) {
+	w, err := e.writer()
+	if err != nil {
+		return "", err
+	}
+	if w.Name != e.Self || w.Name != e.Cluster.Writer {
+		return "", fmt.Errorf("run cleanup on writer %s", w.Name)
+	}
+	addr := net.ParseIP(ip)
+	_, network, err := net.ParseCIDR(e.Cluster.WGNetwork)
+	if err != nil || addr.To4() == nil || addr.String() != ip || !network.Contains(addr) {
+		return "", fmt.Errorf("expected a WireGuard IPv4 address in %s", e.Cluster.WGNetwork)
+	}
+	for _, n := range e.Cluster.Nodes {
+		if addr.Equal(net.ParseIP(n.WGIP)) {
+			return "", fmt.Errorf("target %s belongs to registered node %s", ip, n.Name)
+		}
+	}
+	rules, err := e.StorageRules(ctx)
+	if err != nil {
+		return "", err
+	}
+	return orphanRuleID(rules, ip+":9000/"+e.Bucket())
+}
+
+func (e *Engine) RemoveOrphanStorageRule(ctx context.Context, ip, expectedID string) error {
+	id, err := e.OrphanStorageRule(ctx, ip)
+	if err != nil {
+		return err
+	}
+	if id != expectedID {
+		return fmt.Errorf("replication rule for %s changed during confirmation", ip)
+	}
+	_, err = e.MC(ctx, e.Cluster.Writer, nil, "mc replicate rm "+nodeexec.Quote("local/"+e.Bucket())+" --id "+nodeexec.Quote(id))
 	return err
 }
 

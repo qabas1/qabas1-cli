@@ -11,14 +11,25 @@ import (
 
 const localLeaseRenewInterval = 20 * time.Second
 
-// Deploy owns the operations lock, so maintain local-only writer authority in-process.
+// Only use for operations that preserve writer authority. Restore, demotion
+// and writer transitions must continue to exclude renewal.
+func (e *env) withRenewingLock(run func() error) error {
+	if e.flags.DryRun {
+		return run()
+	}
+	return e.withLock(func() error {
+		return withLocalWriterLeaseRenewal(e, run)
+	})
+}
+
+// The caller owns the operations lock, so maintain the local-only lease in-process.
 func withLocalWriterLeaseRenewal(e *env, run func() error) error {
 	c, err := cluster.Load(e.Paths)
 	if errors.Is(err, cluster.ErrNotFound) {
 		return run()
 	}
 	if err != nil {
-		return fmt.Errorf("load cluster before deploy: %w", err)
+		return fmt.Errorf("load cluster for writer lease renewal: %w", err)
 	}
 	if c.LeaseMode != cluster.LeaseModeLocalOnly || e.selfName(c) != c.Writer {
 		return run()
@@ -35,11 +46,11 @@ func withLocalWriterLeaseRenewal(e *env, run func() error) error {
 		defer cancel()
 		res, err := renewal.Renew(ctx)
 		if err != nil {
-			e.Out.Warnf("writer lease renewal during deploy failed: %v\n", err)
+			e.Out.Warnf("writer lease renewal failed: %v\n", err)
 			return
 		}
 		if !res.Renewed {
-			e.Out.Warnf("writer lease was not renewed during deploy: %s\n", res.Reason)
+			e.Out.Warnf("writer lease was not renewed: %s\n", res.Reason)
 		}
 	}
 	return runWithPeriodicLeaseRenewal(localLeaseRenewInterval, renew, run)

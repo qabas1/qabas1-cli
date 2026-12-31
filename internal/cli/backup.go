@@ -92,7 +92,7 @@ When --name is omitted, a label like manual_YYYYMMDD-HHMMSS is stored automatica
 				return err
 			}
 			e := load(f)
-			return e.withLock(func() error {
+			return e.withRenewingLock(func() error {
 				st, err := state.Load(e.Paths)
 				if err != nil {
 					return err
@@ -380,7 +380,7 @@ Requires confirmation unless --yes/-y or --dry-run.`,
 			if f.DryRun {
 				return run()
 			}
-			return e.withLock(run)
+			return e.withRenewingLock(run)
 		},
 	}
 	cmd.Flags().StringArrayVar(&idPatterns, "id", nil, "delete backups whose id matches this Go regex (repeatable)")

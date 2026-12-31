@@ -82,16 +82,18 @@ func newAutopilotRunCmd(f *flags) *cobra.Command {
 				return err
 			}
 			defer l.Release()
-			prev, _ := autopilot.Load(e.Paths)
-			rec := autopilot.Run(autopilotDeps(cmdContext(cmd), e), prev)
-			if err := autopilot.Save(e.Paths, rec); err != nil {
-				return err
-			}
-			audit(e, "autopilot", "", "", nil, rec.Summary())
-			if f.JSON {
-				return e.Out.Encode(rec)
-			}
-			return renderAutopilotRecord(cmd, rec)
+			return withLocalWriterLeaseRenewal(e, func() error {
+				prev, _ := autopilot.Load(e.Paths)
+				rec := autopilot.Run(autopilotDeps(cmdContext(cmd), e), prev)
+				if err := autopilot.Save(e.Paths, rec); err != nil {
+					return err
+				}
+				audit(e, "autopilot", "", "", nil, rec.Summary())
+				if f.JSON {
+					return e.Out.Encode(rec)
+				}
+				return renderAutopilotRecord(cmd, rec)
+			})
 		},
 	}
 }

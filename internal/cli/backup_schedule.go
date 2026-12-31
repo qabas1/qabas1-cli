@@ -567,7 +567,9 @@ Exits 0 without doing anything when this node is not the writer.`,
 				return err
 			}
 			defer l.Release()
-			return runScheduledBackup(ctx, e, c, s)
+			return withLocalWriterLeaseRenewal(e, func() error {
+				return runScheduledBackup(ctx, e, c, s)
+			})
 		},
 	}
 }
